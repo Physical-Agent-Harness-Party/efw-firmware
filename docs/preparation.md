@@ -36,6 +36,13 @@ changes, the repo-created links, download cache, final SHA-256s and modes.
 It does not certify a firmware image, inspect hardware or validate a signing
 chain. The SDK's hidden `.repo/` control area is not published.
 
+**Verification record (2026-12-11):** offline sync completed from the pinned
+archive. The pristine checkout passed with all 65 refs, all 14 links and no
+local source paths. A separate full copy with the profile applied passed with
+the same refs/links, the pinned 1,137-file download cache, and exactly 34
+curated source paths matching the working SDK by SHA-256 and mode. Five
+archive/inventory unit tests and the standalone resource bounds test passed.
+
 ## Inventory and ownership boundary
 
 | Inventory | What it records |

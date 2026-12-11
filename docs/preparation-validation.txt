@@ -1,0 +1,16 @@
+Verified 65 project refs, 14 links, 0 curated paths: <verification workspace>/vendor/atk_dlrk3588_linux6.1
+Verified 65 project refs, 14 links, 34 curated paths: <verification workspace>/profile-06
+All clean reconciliation checks passed.
+test_existing_destination (test_archive.ExtractTest) ... ok
+test_internal_relative_link (test_archive.ExtractTest) ... ok
+test_rejections (test_archive.ExtractTest) ... ok
+test_every_curated_file_has_one_source (test_inventory.InventoryTest) ... ok
+test_projects (test_inventory.InventoryTest) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.042s
+
+OK
+PASS: 512-byte RAM units, non-default table stride, nonzero file offset, and bounds
+Working SDK vs reconstructed: all 34 paths matched bytes, SHA-256 and mode.
+Verified 65 project refs, 14 links, 0 curated paths: <verification workspace>/vendor/atk_dlrk3588_linux6.1
