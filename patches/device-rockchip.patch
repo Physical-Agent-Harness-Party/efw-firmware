@@ -1,0 +1,504 @@
+diff --git a/common/configs/Config.in.security b/common/configs/Config.in.security
+index 251f75ef1c8bca9862b68e01a9493b601d065a79..bdff8b7018f2dc1fa2e841b61f588f5dfa2a0924 100644
+--- a/common/configs/Config.in.security
++++ b/common/configs/Config.in.security
+@@ -49,6 +49,13 @@ config RK_SECUREBOOT_AVB
+ 
+ endchoice # Secureboot Method
+ 
++config RK_SECURITY_NO_OTP
++	bool "Verify signed FIT without OTP provisioning"
++	depends on RK_SECUREBOOT_FIT
++	help
++	  Require a locally signed FIT and a new SPL built without OTP
++	  provisioning support.
++
+ config RK_SECURITY_OPTEE_STORAGE
+ 	string
+ 	default "rpmb" if RK_SECURITY_OPTEE_STORAGE_RPMB
+@@ -163,11 +170,13 @@ comment "Burn security key is dangerous and cannot be reverted!"
+ 
+ config RK_SECURITY_BURN_KEY
+ 	bool "burn security key"
++	depends on !RK_SECURITY_NO_OTP
+ 	help
+ 	  Burn security key's hash to non volatile memory.
+ 
+ config RK_SECURITY_REMOTE_SIGN
+ 	bool "security remote sign"
++	depends on !RK_SECURITY_NO_OTP
+ 	help
+ 	  Enable this option to support remote signing functionality.
+ 	  Remote signing allows firmware to be signed without direct access to the device.
+diff --git a/common/scripts/check-security.sh b/common/scripts/check-security.sh
+index e826085090a29d55745fc1e53e66aa4956d57b9c..578f1c3a650f37dae0704aa0a646c689e15368c8 100755
+--- a/common/scripts/check-security.sh
++++ b/common/scripts/check-security.sh
+@@ -22,8 +22,23 @@ ROOTFS_UBI_FIXED_CONFIGS=" \
+ 
+ UBOOT_FIT_FIXED_CONFIGS=" \
+ 	CONFIG_FIT_SIGNATURE \
+-	CONFIG_SPL_FIT_SIGNATURE \
+-	CONFIG_SPL_ROCKCHIP_SECURE_OTP"
++	CONFIG_SPL_FIT_SIGNATURE"
++
++rk_security_check_policy()
++{
++	[ "$RK_SECURITY_NO_OTP" ] || return 0
++
++	if [ "$RK_SECUREBOOT_METHOD" != fit ] || [ "$RK_UBOOT_SPL" != y ] ||
++		[ -n "$RK_SECURITY_BURN_KEY$RK_SECURITY_REMOTE_SIGN$RK_UBOOT_OPTS$RK_UBOOT_INI$RK_UBOOT_TRUST_INI$RK_UBOOT_RAW" ]; then
++		echo "ERROR: Non-provisioning requires local FIT signing with a newly built SPL and default loader options" >&2
++		return 1
++	fi
++
++	if [ "$RK_SECURITY_CHECK_SYSTEM_VERITY" ] && [ "$RK_ROOTFS_TYPE" != squashfs ]; then
++		echo "ERROR: Non-provisioning verity init requires a squashfs rootfs on GPT" >&2
++		return 1
++	fi
++}
+ 
+ UBOOT_AVB_FIXED_CONFIGS=" \
+ 	CONFIG_ANDROID_AVB \
+@@ -51,21 +66,47 @@ rk_security_check_keys()
+ 		exit -1
+ 	fi
+ 
+-	if echo "$1" | grep system ; then
+-		if [ ! -f $UBOOT/keys/root_passwd ]; then
+-			echo "ERROR: No root passwd(u-boot/keys/root_passwd) found in u-boot"
+-			echo "       echo your root key for sudo to u-boot/keys/root_passwd"
+-			echo "       some operations need supper user permission when create encrypt image"
+-			exit -1
+-		fi
+-
+-		if [ "$1" = "system-encryption" ] || [ "$1" = "system-encryption-by-openssl" ] && \
+-			[ ! -f $UBOOT/keys/system_enc_key ]; then
+-			echo "ERROR: No enc key(u-boot/keys/system_enc_key) found in u-boot"
+-			echo "       Create it by ./build.sh security-createkeys or move your key to it"
+-			exit -1
++	if [ "${RK_SECUREBOOT_METHOD:-fit}" = fit ]; then
++		local file
++		for file in dev.key dev.pubkey dev.crt; do
++			if [ ! -s "$UBOOT/keys/$file" ] || [ ! -r "$UBOOT/keys/$file" ]; then
++				echo "ERROR: Missing or unreadable u-boot/keys/$file" >&2
++				return 1
++			fi
++		done
++		if [ "$RK_SECURITY_NO_OTP" ]; then
++			local entry mode key_pub file_pub cert_pub
++			for entry in "$UBOOT/keys" "$UBOOT/keys/dev.key"; do
++				mode=$(stat -Lc %a "$entry") || return 1
++				if [ ! -O "$entry" ] || ((8#$mode & 077)); then
++					echo "ERROR: Signing directory and private key must be owner-only" >&2
++					return 1
++				fi
++			done
++			key_pub=$(openssl pkey -passin pass: -in "$UBOOT/keys/dev.key" -pubout) || return 1
++			file_pub=$(openssl pkey -pubin -in "$UBOOT/keys/dev.pubkey" -pubout) || return 1
++			cert_pub=$(openssl x509 -in "$UBOOT/keys/dev.crt" -pubkey -noout) || return 1
++			if [ "$key_pub" != "$file_pub" ] || [ "$key_pub" != "$cert_pub" ]; then
++				echo "ERROR: FIT key, public key and certificate do not match" >&2
++				return 1
++			fi
+ 		fi
+ 	fi
++
++	case "$1" in
++		system-encryption)
++			if [ ! -s "$UBOOT/keys/root_passwd" ]; then
++				echo "ERROR: system-encryption needs u-boot/keys/root_passwd for sudo" >&2
++				return 1
++			fi
++			;&
++		system-encryption-by-openssl)
++			if [ ! -s "$UBOOT/keys/system_enc_key" ]; then
++				echo "ERROR: Missing u-boot/keys/system_enc_key" >&2
++				return 1
++			fi
++			;;
++	esac
+ }
+ 
+ BOOT_FIXED_CONFIGS=" \
+@@ -82,6 +123,13 @@ BOOT_CRYPT_BY_OPENSSL_FIXED_CONFIGS=" \
+ 	CONFIG_CRYPTO_DEV_ROCKCHIP \
+ 	CONFIG_CRYPTO_DEV_ROCKCHIP_DEV"
+ 
++BOOT_VERITY_FIXED_CONFIGS=" \
++	CONFIG_BLK_DEV_INITRD \
++	CONFIG_DEVTMPFS \
++	CONFIG_BLK_DEV_DM \
++	CONFIG_DM_VERITY \
++	CONFIG_CRYPTO_SHA256"
++
+ BOOT_FIXED_UNDER_6_1_CONFIG="
+ 	CONFIG_BLK_DEV_CRYPTOLOOP"
+ 
+@@ -141,9 +189,14 @@ rk_security_check_kernel_config()
+ 	fi
+ 
+ 	case $1 in
+-		system-encryption) BOOT_FIXED_CONFIGS="$BOOT_FIXED_CONFIGS $BOOT_OPTEE_FIXED_CONFIGS" ;& # fallthrough
+-		system-encryption-by-openssl) BOOT_FIXED_CONFIGS="$BOOT_CRYPT_BY_OPENSSL_FIXED_CONFIGS $BOOT_OPTEE_FIXED_CONFIGS" ;& # fallthrough
+-		system-verity) config_check $2 "$BOOT_FIXED_CONFIGS" ;;
++		system-encryption) config_check "$2" "$BOOT_FIXED_CONFIGS $BOOT_OPTEE_FIXED_CONFIGS" ;;
++		system-encryption-by-openssl) config_check "$2" "$BOOT_CRYPT_BY_OPENSSL_FIXED_CONFIGS $BOOT_OPTEE_FIXED_CONFIGS" ;;
++		system-verity)
++			config_check "$2" "$BOOT_VERITY_FIXED_CONFIGS"
++			if [ "$RK_ROOTFS_TYPE" = squashfs ]; then
++				config_check "$2" CONFIG_SQUASHFS
++			fi
++			;;
+ 		base) return 0;;
+ 		*) exit -1;;
+ 	esac
+@@ -200,6 +253,11 @@ rk_security_check_kernel()
+ 
+ rk_security_check_ramboot()
+ {
++	if [ "$RK_SECURITY_NO_OTP" ] && [ "$1" = system-verity ]; then
++		config_check "$2" "BR2_PACKAGE_BUSYBOX BR2_PACKAGE_CRYPTSETUP BR2_INIT_NONE BR2_TARGET_ROOTFS_CPIO"
++		return
++	fi
++
+ 	if [ "$1" != "system-encryption" ] && [ "$1" != "system-encryption-by-openssl" ]; then
+ 		return 0
+ 	fi
+@@ -221,7 +279,16 @@ rk_security_check_uboot()
+ 	shift
+ 
+ 	if [ "$METHOD" = "fit" ]; then
+-		config_check $1 "$UBOOT_FIT_FIXED_CONFIGS"
++		config_check "$1" "$UBOOT_FIT_FIXED_CONFIGS"
++		if [ "$RK_SECURITY_NO_OTP" ]; then
++			config_check "$1" "CONFIG_ROCKCHIP_FIT_NO_OTP CONFIG_ROCKCHIP_FIT_IMAGE_PACK"
++			if grep -Eq '^CONFIG_(SPL_)?ROCKCHIP_SECURE_OTP=[ym]|^CONFIG_SPL_(OTP_|REVOKE_PUB_KEY|FIT_ROLLBACK_PROTECT)[^=]*=[ym]' "$1"; then
++				echo "ERROR: Non-provisioning U-Boot contains OTP or rollback provisioning options" >&2
++				return 1
++			fi
++		elif [ "$RK_SECURITY_BURN_KEY" ]; then
++			config_check "$1" CONFIG_SPL_ROCKCHIP_SECURE_OTP
++		fi
+ 	else
+ 		config_check $1 "$UBOOT_AVB_FIXED_CONFIGS"
+ 	fi
+@@ -250,6 +317,7 @@ rk_security_check_sdk()
+ 	[ ! -z "$RK_SECURITY" ] || return 0
+ 
+ 	case $1 in
++		policy) rk_security_check_policy ;;
+ 		keys) rk_security_check_main keys $RK_SECURITY_CHECK_METHOD ;;
+ 		kernel)
+ 			case $2 in
+diff --git a/common/scripts/mk-all.sh b/common/scripts/mk-all.sh
+index da1eb2ef23b5b121e54a96fb37bd282a225b4512..86e7fe7e430f0b80e576f7a151adda319f71be27 100755
+--- a/common/scripts/mk-all.sh
++++ b/common/scripts/mk-all.sh
+@@ -10,11 +10,12 @@ build_all()
+ 	message "          Start building all images"
+ 	message "=========================================="
+ 
++	"$RK_SCRIPTS_DIR/check-security.sh" policy
++	"$RK_SCRIPTS_DIR/check-security.sh" keys
++
+ 	rm -rf "$RK_FIRMWARE_DIR"
+ 	mkdir -p "$RK_FIRMWARE_DIR"
+ 
+-	"$RK_SCRIPTS_DIR/check-security.sh" keys
+-
+ 	[ -z "$RK_MISC" ] || "$RK_SCRIPTS_DIR/mk-misc.sh"
+ 	[ -z "$RK_LOADER" ] || "$RK_SCRIPTS_DIR/mk-loader.sh"
+ 	[ -z "$RK_KERNEL" ] || "$RK_SCRIPTS_DIR/mk-kernel.sh"
+diff --git a/common/scripts/mk-kernel.sh b/common/scripts/mk-kernel.sh
+index 741e58533a43f8e8a58326c3ba4f934f8bb84bce..2a6b2bf26ec850ec52c0df1b9268eaae097b0c4c 100755
+--- a/common/scripts/mk-kernel.sh
++++ b/common/scripts/mk-kernel.sh
+@@ -117,10 +117,9 @@ do_build()
+ 
+                                 # Execute post-compilation operations
+                                 echo "Generating resource image..."
+-                                rm -rf $RK_SDK_DIR/kernel/resource.img
+-                                cd $RK_SDK_DIR/kernel
+-                                python3 $RK_SDK_DIR/kernel/scripts/mkmultidtb.py $RK_TARGET_BOARD
+-                                cd -
++                                run_command cd "$RK_SDK_DIR/kernel"
++                                run_command python3 scripts/mkmultidtb.py "$RK_TARGET_BOARD" "${dts_array[@]}"
++                                run_command cd "$RK_SDK_DIR"
+ 
+                                 echo "Multiple device trees compilation completed"
+                         else
+@@ -141,7 +140,7 @@ do_build()
+ 
+ 			# The FIT image for initrd would be packed in rootfs stage
+ 			if [ -n "$RK_BOOT_FIT_ITS" ] && \
+-				[ -z "$RK_ROOTFS_INITRD" ]; then
++				[ -z "$RK_ROOTFS_INITRD$RK_SECURITY_INITRD_CFG" ]; then
+ 				run_command "$RK_SCRIPTS_DIR/mk-fitimage.sh" \
+ 					"kernel/$RK_BOOT_IMG" \
+ 					"$RK_BOOT_FIT_ITS" \
+@@ -211,6 +210,9 @@ build_recovery_kernel()
+ 		"$KERNEL_DIR/include/generated" \
+ 		"$KERNEL_DIR/arch/$RK_KERNEL_ARCH/include/generated" \
+ 		"$KERNEL_DIR/Module.symvers"
++	if [ -z "$DRY_RUN" ]; then
++		trap 'tar xf "$RK_OUTDIR/kernel.tar" -C / && rm -f "$RK_OUTDIR/kernel.tar"' EXIT
++	fi
+ 
+ 	KMAKE="$KMAKE O=$RECOVERY_KERNEL_DIR"
+ 	make_recovery_kernel_config
+@@ -219,16 +221,31 @@ build_recovery_kernel()
+ 	run_command ln -rsf "$KERNEL_DIR/$LOADER_LOGO" logo.bmp
+ 	run_command ln -rsf "$KERNEL_DIR/$KERNEL_LOGO" logo_kernel.bmp
+ 
++	local recovery_dtbs=($RK_KERNEL_MULTI_DTS)
++	local dts
++	if [ "$RK_SECURITY_NO_OTP" ] && [ "${#recovery_dtbs[@]}" -gt 1 ]; then
++		local targets=()
++		for dts in "${recovery_dtbs[@]}"; do
++			targets+=("rockchip/$dts.dtb")
++		done
++		run_command $KMAKE "${targets[@]}"
++		run_command python3 "$KERNEL_DIR/scripts/mkmultidtb.py" \
++			"$RK_TARGET_BOARD" "${recovery_dtbs[@]}"
++	fi
++
+ 	# HACK: Restore mrproper files
+ 	run_command tar xf "$RK_OUTDIR/kernel.tar" -C /
+ 	run_command rm -f "$RK_OUTDIR/kernel.tar"
++	[ "$DRY_RUN" ] || trap - EXIT
+ 
+ 	run_command ln -rsf "$RECOVERY_KERNEL_IMG" \
+ 		"$RK_OUTDIR/recovery-kernel.img"
+ 	run_command ln -rsf "$REOVERY_KERNEL_DTB" \
+ 		"$RK_OUTDIR/recovery-kernel.dtb"
+-	run_command scripts/resource_tool "$RK_OUTDIR/recovery-kernel.dtb" \
+-		logo.bmp logo_kernel.bmp
++	if [ -z "$RK_SECURITY_NO_OTP" ] || [ "${#recovery_dtbs[@]}" -le 1 ]; then
++		run_command scripts/resource_tool "$RK_OUTDIR/recovery-kernel.dtb" \
++			logo.bmp logo_kernel.bmp
++	fi
+ 	run_command ln -rsf resource.img "$RK_OUTDIR/recovery-resource.img"
+ }
+ 
+diff --git a/common/scripts/mk-loader.sh b/common/scripts/mk-loader.sh
+index 550f0a982c6ae96752d30d5d749b2900ac035e30..3d6051ab76aca5cec29451c1902804895cce3c48 100755
+--- a/common/scripts/mk-loader.sh
++++ b/common/scripts/mk-loader.sh
+@@ -4,6 +4,11 @@ build_uboot()
+ {
+ 	check_config RK_LOADER RK_UBOOT_CFG || false
+ 
++	"$RK_SCRIPTS_DIR/check-security.sh" policy
++	if [ "$RK_SECURITY_NO_OTP" ] && [ -z "$DRY_RUN" ]; then
++		"$RK_SCRIPTS_DIR/check-security.sh" keys
++	fi
++
+ 	if [ -z "$DRY_RUN" ]; then
+ 		rm -f u-boot/*.bin u-boot/*.img
+ 	fi
+diff --git a/common/scripts/mk-ramboot.sh b/common/scripts/mk-ramboot.sh
+index 0b8693138dba60e3593f34b5949ece8402771ec0..7ad83feced3bf8034ee25f70b7d1ace71a470d48 100755
+--- a/common/scripts/mk-ramboot.sh
++++ b/common/scripts/mk-ramboot.sh
+@@ -18,6 +18,10 @@ fi
+ 
+ if [ ! -r "$KERNEL_IMG" ] || [ ! -r "$KERNEL_DTB" ] || \
+ 	[ ! -r "$SECOND_IMG" ]; then
++	if [ "$RK_SECURITY_NO_OTP" ]; then
++		echo "ERROR: Verified ramboot requires its matching kernel, DTB and resource image" >&2
++		exit 1
++	fi
+ 	echo -e "\e[35m"
+ 	echo "Build kernel for packing $TARGET_IMG"
+ 	echo -e "\e[0m"
+diff --git a/common/scripts/mk-security.sh b/common/scripts/mk-security.sh
+index 045d77f0e2e6130b411351c7fe6e6fea1b027996..ae66e7b6336acc318b4a30ef05987fda40429345 100755
+--- a/common/scripts/mk-security.sh
++++ b/common/scripts/mk-security.sh
+@@ -81,32 +81,40 @@ rk_security_setup_createkeys()
+ }
+ 
+ rk_security_setup_system_verity()
+-{
+-	target_image=$(readlink -f $1)
+-	outdir=$(cd $(dirname $target_image);pwd)
+-	security_system=$outdir/security_system.img
+-
+-	if [ -f "$outdir/security.info" ]; then
+-		source $outdir/security.info
+-		if [ "$(ls -l --time-style=long-iso $target_image | cut -d ' ' -f 6,7)" == "$touch" ]; then
+-			echo "security_system.img not be updated!!!"
+-			return 0
++(
++	set -e
++	target_image=$(realpath -e -- "$1")
++	outdir=$(dirname "$target_image")
++	size=$(stat -c %s -- "$target_image")
++	[ "$size" -gt 0 ]
++	blocks=$(((size + 4095) / 4096))
++	hash_offset=$((blocks * 4096))
++	tmp_dir=$(mktemp -d "$outdir/.verity.XXXXXXXX")
++	trap 'rm -rf -- "$tmp_dir"' EXIT
++
++	cp --reflink=auto -- "$target_image" "$tmp_dir/image"
++	truncate -s "$hash_offset" "$tmp_dir/image"
++	veritysetup --hash=sha256 --data-block-size=4096 --hash-block-size=4096 \
++		--data-blocks="$blocks" --hash-offset="$hash_offset" \
++		--root-hash-file="$tmp_dir/hash" format "$tmp_dir/image" "$tmp_dir/image"
++	root_hash=$(cat "$tmp_dir/hash")
++	[[ "$root_hash" =~ ^[0-9a-f]{64}$ ]]
++	veritysetup --hash-offset="$hash_offset" verify "$tmp_dir/image" "$tmp_dir/image" "$root_hash"
++
++	if [ "$RK_SECURITY_NO_OTP" ]; then
++		limit_kb=$(rk_partition_size_kb rootfs)
++		if [[ ! "$limit_kb" =~ ^[1-9][0-9]*$ ]] ||
++			[ "$(stat -c %s "$tmp_dir/image")" -gt "$((limit_kb * 1024))" ]; then
++			echo "ERROR: Verified rootfs does not fit the rootfs partition" >&2
++			exit 1
+ 		fi
+ 	fi
+ 
+-	sectors=$(ls -l "$target_image" | awk '{printf $5}')
+-	hash_offset=$[(sectors / 1024 / 1024 + 2) * 1024 * 1024]
+-	tmp_file=$(mktemp)
+-	cp "$target_image" "$security_system"
+-	veritysetup --hash-offset=$hash_offset format "$security_system" "$security_system" > $tmp_file
+-
+-	echo "touch=\"$(ls -l --time-style=long-iso $target_image | cut -d ' ' -f 6,7)\"" > $outdir/security.info
+-	echo "hash_offset=$hash_offset" >> $outdir/security.info
+-	root_hash=$(cat $tmp_file)
+-	echo "root_hash=$(echo ${root_hash##*:})" >> $outdir/security.info
+-	# cat "$tmp_file" >> $outdir/info
+-	rm $tmp_file
+-}
++	printf 'hash_offset=%s\nroot_hash=%s\n' "$hash_offset" "$root_hash" > "$tmp_dir/info"
++	rm -f -- "$outdir/security.info"
++	mv -f -- "$tmp_dir/image" "$outdir/security_system.img"
++	mv -f -- "$tmp_dir/info" "$outdir/security.info"
++)
+ 
+ rk_security_setup_system_encryption()
+ {
+@@ -193,7 +201,7 @@ rk_security_setup_system_encryption_by_openssl()
+ rk_security_setup_system()
+ {
+ 	case $1 in
+-		system-verity) shift; rk_security_setup_system_verity $@ ;;
++		system-verity) shift; rk_security_setup_system_verity "$@" ;;
+ 		system-encryption) shift; rk_security_setup_system_encryption $@ ;;
+ 		system-encryption-by-openssl) shift; rk_security_setup_system_encryption_by_openssl $@ ;;
+ 		base) ;;
+@@ -244,7 +252,7 @@ rk_security_setup_ramboot_prebuild()
+ 		system_size=$(ls -l "$(realpath $RK_FIRMWARE_DIR/rootfs.img)" | awk '{printf $5}')
+ 		sed -i "s/SYSTEM_SIZE=/SYSTEM_SIZE=$system_size/" "$init_file"
+ 	else
+-		source "$security_file"
++		rk_security_read_verity_info "$security_file"
+ 		sed -i "s/ENC_EN=/ENC_EN=false/" "$init_file"
+ 		sed -i "s/^OFFSET=/OFFSET=$hash_offset/" "$init_file"
+ 		sed -i "s/HASH=/HASH=$root_hash/" "$init_file"
+@@ -254,6 +262,17 @@ rk_security_setup_ramboot_prebuild()
+ 	echo "Generate ramdisk init for security"
+ }
+ 
++rk_security_read_verity_info()
++{
++	hash_offset=$(sed -n 's/^hash_offset=//p' "$1")
++	root_hash=$(sed -n 's/^root_hash=//p' "$1")
++	if [[ ! "$hash_offset" =~ ^[1-9][0-9]{0,15}$ || ! "$root_hash" =~ ^[0-9a-f]{64}$ ]] ||
++		[ "$((hash_offset % 4096))" -ne 0 ]; then
++		echo "ERROR: Invalid verity metadata in $1" >&2
++		return 1
++	fi
++}
++
+ rk_security_setup_sign_tool()
+ {
+ 	CHIP=${1: 2: 4}
+@@ -345,17 +364,17 @@ build_security_system()
+ 		[ "$RK_ROOTFS_SYSTEM_BUILDROOT" ] || warning "rootfs is not buildroot!"
+ 		"$RK_SCRIPTS_DIR/mk-rootfs.sh"
+ 	else
+-		image=$(readlink -f $(pwd)/$1)
++		image=$(realpath -- "$1")
+ 		if [ ! -f "$image" ]; then
+ 			error "No found $image"
+ 			return -1
+ 		fi
+ 
+-		"$RK_SCRIPTS_DIR/mk-security.sh" system $RK_SECURITY_CHECK_METHOD $image
++		"$RK_SCRIPTS_DIR/mk-security.sh" system "$RK_SECURITY_CHECK_METHOD" "$image"
+ 	fi
+ 
+ 	[ -z "$RK_SECURITY_CHECK_SYSTEM_VERITY" ] ||
+-		"$RK_SCRIPTS_DIR/mk-security.sh" security-ramboot $@
++		"$RK_SCRIPTS_DIR/mk-security.sh" security-ramboot "$@"
+ 
+ 	notice "Security system has updated"
+ 	finish_build $@
+@@ -376,7 +395,7 @@ build_security_ramboot()
+ 		fi
+ 		security_info=$RK_OUTDIR/buildroot/images/security.info
+ 	else
+-		image=$(readlink -f $(pwd)/$1)
++		image=$(realpath -- "$1")
+ 		if [ ! -f "$image" ]; then
+ 			error "No found $image"
+ 			return -1
+@@ -390,14 +409,24 @@ build_security_ramboot()
+ 		OPTEE_STORAGE=RPMB
+ 	fi
+ 
+-	"$RK_SCRIPTS_DIR/mk-security.sh" ramboot_prebuild \
+-		$RK_SECURITY_CHECK_METHOD \
+-		$RK_SDK_DIR/buildroot/board/rockchip/common/security-ramdisk-overlay/init.in \
+-		$security_info $OPTEE_STORAGE
+-
+ 	DST_DIR="$RK_OUTDIR/security-ramboot"
+ 	IMAGE_DIR="$DST_DIR/images"
+ 
++	if [ "$RK_SECURITY_NO_OTP" ] && [ "$RK_SECURITY_CHECK_SYSTEM_VERITY" ]; then
++		rk_security_read_verity_info "$security_info"
++		verity_image="$(dirname "$security_info")/security_system.img"
++		veritysetup --hash-offset="$hash_offset" verify "$verity_image" "$verity_image" "$root_hash"
++		mkdir -p "$DST_DIR"
++		export RK_VERITY_INIT="$DST_DIR/init"
++		sed -e "s/@ROOT_HASH@/$root_hash/g" -e "s/@HASH_OFFSET@/$hash_offset/g" \
++			"$BUILDROOT/board/rockchip/alientek-verified-ramboot/init.in" > "$RK_VERITY_INIT"
++	else
++		"$RK_SCRIPTS_DIR/mk-security.sh" ramboot_prebuild \
++			"$RK_SECURITY_CHECK_METHOD" \
++			"$BUILDROOT/board/rockchip/common/security-ramdisk-overlay/init.in" \
++			"$security_info" "$OPTEE_STORAGE"
++	fi
++
+ 	"$RK_SCRIPTS_DIR/mk-buildroot.sh" $RK_SECURITY_INITRD_CFG "$IMAGE_DIR"
+ 
+ 	if [ "$RK_USE_FIT_IMG" ]; then
+@@ -483,8 +512,8 @@ build_hook()
+ 				"$RK_SCRIPTS_DIR/mk-misc.sh"
+ 			fi
+ 			;;
+-		security-ramboot) build_security_ramboot $@;;
+-		security-system) build_security_system $@;;
++		security-ramboot) build_security_ramboot "$@";;
++		security-system) build_security_system "$@";;
+ 		security-remote-sign) build_security_remote_sign $@;;
+ 	esac
+ 
+@@ -497,7 +526,7 @@ build_hook()
+ 				build_avb_sign $@ || \
+ 				rk_security_setup_$append $@
+ 			;;
+-		*) rk_security_setup_$append $@ ;;
++		*) rk_security_setup_$append "$@" ;;
+ 	esac
+ }
+ 
+@@ -518,4 +547,4 @@ clean_hook()
+ [ -z "$RK_SESSION" ] || \
+ 	source "${RK_BUILD_HELPER:-$(dirname "$(realpath "$0")")/build-helper}"
+ 
+-[ -z "$1" ] || build_hook $@
++[ -z "$1" ] || build_hook "$@"

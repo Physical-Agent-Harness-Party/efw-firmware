@@ -1,0 +1,13 @@
+# Keep all build/signing workspaces outside this checkout.
+/dist/
+/output/
+/keys/
+*.pem
+*.key
+*.p12
+*.img
+*.itb
+*.tar.gz
+*.tar.xz
+__pycache__/
+*.pyc

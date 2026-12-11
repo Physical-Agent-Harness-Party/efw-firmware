@@ -1,0 +1,66 @@
+diff --git a/scripts/mkmultidtb.py b/scripts/mkmultidtb.py
+index 200923b0f9247b88790b5a20e020509553454cf8..98ee61b9fce0e0de29de3e4b6744aade84e83641 100755
+--- a/scripts/mkmultidtb.py
++++ b/scripts/mkmultidtb.py
+@@ -15,7 +15,10 @@ Such as: PX30-EVB, RK3308-EVB
+ import os
+ import sys
+ import shutil
++import subprocess
++import tempfile
+ from collections import OrderedDict
++from pathlib import Path
+ 
+ DTBS = {}
+ 
+@@ -34,25 +37,31 @@ def main():
+         print(__doc__)
+         sys.exit(2)
+ 
+-    BOARD = sys.argv[1]
+-    TARGET_DTBS = DTBS[BOARD]
+-    target_dtb_list = ''
+-    default_dtb = True
+-
+-    for dtb, value in TARGET_DTBS.items():
+-        if default_dtb:
+-            ori_file = 'arch/arm64/boot/dts/rockchip/' + dtb + '.dtb'
+-            shutil.copyfile(ori_file, "rk-kernel.dtb")
+-            target_dtb_list += 'rk-kernel.dtb '
+-            default_dtb = False
+-        new_file = dtb + value + '.dtb'
+-        ori_file = 'arch/arm64/boot/dts/rockchip/' + dtb + '.dtb'
+-        shutil.copyfile(ori_file, new_file)
+-        target_dtb_list += ' ' + new_file
+-
+-    print(target_dtb_list)
+-    os.system('scripts/resource_tool logo.bmp logo_kernel.bmp ' + target_dtb_list)
+-    os.system('rm ' + target_dtb_list)
++    dtbs = DTBS[sys.argv[1]]
++    requested = sys.argv[2:] or list(dtbs)
++    if len(requested) != len(dtbs) or set(requested) != set(dtbs):
++        sys.exit("DTB list does not match the board's ADC variants")
++
++    dtb_dir = Path("arch/arm64/boot/dts/rockchip")
++    logos = ["logo.bmp", "logo_kernel.bmp"]
++    tool = Path("scripts/resource_tool").resolve()
++    names = ["rk-kernel.dtb"]
++    with tempfile.TemporaryDirectory(prefix=".multi-dtb-", dir=".") as tmp:
++        staging = Path(tmp)
++        for logo in logos:
++            shutil.copyfile(logo, staging / logo)
++        shutil.copyfile(dtb_dir / (requested[0] + ".dtb"), staging / names[0])
++        for dtb in requested:
++            name = dtb + dtbs[dtb] + ".dtb"
++            shutil.copyfile(dtb_dir / (dtb + ".dtb"), staging / name)
++            names.append(name)
++
++        print("Packing resource DTBs:", " ".join(names), flush=True)
++        subprocess.run([str(tool), *logos, *names], cwd=staging, check=True)
++        image = staging / "resource.img"
++        if not image.stat().st_size:
++            sys.exit("Empty resource image")
++        os.replace(image, "resource.img")
+ 
+ if __name__ == '__main__':
+     main()

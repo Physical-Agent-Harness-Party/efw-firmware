@@ -1,0 +1,7 @@
+--- a/.chips/rk3588/parameter-atk-verified.txt
++++ b/.chips/rk3588/parameter-atk-verified.txt
+@@ -10,3 +10,3 @@
+ TYPE: GPT
+-GROW_ALIGN: 0
++GROW_ALIGN: 1
+ CMDLINE: mtdparts=:0x00002000@0x00004000(uboot),0x00002000@0x00006000(misc),0x00020000@0x00008000(boot),0x00040000@0x00028000(recovery),0x00010000@0x00068000(backup),0x01c00000@0x00078000(rootfs),0x00040000@0x01c78000(oem),-@0x01cb8000(userdata:grow)

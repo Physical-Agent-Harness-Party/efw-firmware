@@ -1,0 +1,1522 @@
+diff --git a/Kconfig b/Kconfig
+index c1832a3f51178df02ce9c704ad56ccef67940864..f14bdd559ade167ea486aaa20bec00e90da21b3f 100644
+--- a/Kconfig
++++ b/Kconfig
+@@ -296,6 +296,14 @@ config FIT_HW_CRYPTO
+ 	help
+ 	  Enable hardware crypto for FIT image checksum and rsa verify.
+ 
++config ROCKCHIP_FIT_NO_OTP
++	bool "Rockchip FIT verification without OTP provisioning"
++	depends on ARCH_ROCKCHIP && FIT_SIGNATURE
++	depends on ROCKCHIP_FIT_IMAGE && ROCKCHIP_RESOURCE_IMAGE && USING_KERNEL_DTB
++	help
++	  Enforce non-provisioning packaging and require a signed storage FIT
++	  containing the kernel, DTB, ramdisk and their Rockchip resource image.
++
+ config FIT_PRINT
+ 	bool "Enable fit image structure and data print"
+ 	default y
+diff --git a/arch/arm/include/asm/arch-rockchip/fit.h b/arch/arm/include/asm/arch-rockchip/fit.h
+index 36971ef77357103b0d8837a1b3411b7efa53f460..db372ccf38969c221a43810ded02806f052cb214 100644
+--- a/arch/arm/include/asm/arch-rockchip/fit.h
++++ b/arch/arm/include/asm/arch-rockchip/fit.h
+@@ -15,6 +15,12 @@ void *fit_image_load_bootables(ulong *size);
+ int fit_image_pre_process(const void *fit);
+ int fit_image_fail_process(const void *fit);
+ int fit_image_read_dtb(void *fdt_addr);
+-ulong fit_image_init_resource(struct blk_desc *dev_desc);
++int fit_image_init_resource(struct blk_desc *dev_desc);
++
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++int fit_image_prepare_verified(const void *fit, ulong size);
++void fit_image_finish_verified(const void *fit);
++const void *fit_image_verified_dtb(const void *fit);
++#endif
+ 
+ #endif
+diff --git a/arch/arm/include/asm/arch-rockchip/resource_img.h b/arch/arm/include/asm/arch-rockchip/resource_img.h
+index 87e23f3cf4de8f1728c54d19249a96256c444d45..e9ad24f20a7a4065bb4d029dfd6fbaadfe482e10 100644
+--- a/arch/arm/include/asm/arch-rockchip/resource_img.h
++++ b/arch/arm/include/asm/arch-rockchip/resource_img.h
+@@ -36,10 +36,14 @@ void resource_destroy(void);
+  *
+  * @dev_desc: boot device
+  * @hdr: resource file hdr
++ * @size: resource buffer length; zero only for legacy callers without a size
+  *
+  * return 0 on success, otherwise fail.
+  */
+-int resource_setup_ram_list(struct blk_desc *dev_desc, void *hdr);
++int resource_setup_ram_list(struct blk_desc *dev_desc, const void *hdr, size_t size);
++
++/* Maximum resource DTB copy for the verified profile. */
++#define RESOURCE_VERIFIED_DTB_MAX	(512 * 1024)
+ 
+ /*
+  * rockchip_read_resource_file() - read file from resource.
+diff --git a/arch/arm/mach-rockchip/board.c b/arch/arm/mach-rockchip/board.c
+index cd0ec30bac79271a22a29e37fa206113636fc36d..7ad53d2e63c27c17da632b13978aeb2408af086f 100644
+--- a/arch/arm/mach-rockchip/board.c
++++ b/arch/arm/mach-rockchip/board.c
+@@ -501,7 +501,8 @@ int board_late_init(void)
+ #endif
+ 
+ #ifdef CONFIG_DRM_ROCKCHIP
+-	if ((rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) &&
++	if (!IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP) &&
++	    (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT) &&
+ 	     !smp_event1(SEVT_3, STID_16))
+ 		rockchip_show_logo();
+ #endif
+@@ -569,7 +570,12 @@ int board_init(void)
+ 	optee_client_init();
+ #endif
+ #ifdef CONFIG_USING_KERNEL_DTB
+-	init_kernel_dtb();
++	/*
++	 * Early DM may precede final device/recovery selection. Only the
++	 * actual boot_fit path can make a fatal verified-payload decision.
++	 */
++	if (init_kernel_dtb() && IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP))
++		puts("Early kernel DTB unavailable; deferring to selected FIT\n");
+ #endif
+ 	early_download();
+ 
+@@ -1065,6 +1071,10 @@ int bootm_image_populate_dtb(void *img)
+ 	defined(CONFIG_ROCKCHIP_UIMAGE)
+ int board_do_bootm(int argc, char * const argv[])
+ {
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	puts("Use boot_fit from storage; RAM bootm is disabled\n");
++	return -EPERM;
++#else
+ 	int format;
+ 	void *img;
+ 
+@@ -1141,6 +1151,7 @@ int board_do_bootm(int argc, char * const argv[])
+ #endif
+ #endif
+ 	return 0;
++#endif
+ }
+ #endif
+ 
+diff --git a/arch/arm/mach-rockchip/boot_rkimg.c b/arch/arm/mach-rockchip/boot_rkimg.c
+index 4aed2a36bcd59b1f130d655d170f3e267015f17b..04df3c2b65e2079521dbd98ef2dcf938a10df0f9 100644
+--- a/arch/arm/mach-rockchip/boot_rkimg.c
++++ b/arch/arm/mach-rockchip/boot_rkimg.c
+@@ -524,10 +524,12 @@ static int dtb_scan(void *fdt, int where)
+ 
+ int rockchip_read_dtb_file(void *fdt)
+ {
+-	int locate, ret;
++	int locate, ret = -ENOENT;
+ 	int size;
+ 
+ 	for (locate = 0; locate < LOCATE_END; locate++) {
++		if (IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP) && locate != LOCATE_RESOURCE)
++			continue;
+ 		ret = dtb_scan(fdt, locate);
+ 		if (!ret)
+ 			break;
+@@ -546,7 +548,8 @@ int rockchip_read_dtb_file(void *fdt)
+ 	/* fixup/overlay */
+ 	rk_board_early_fdt_fixup(fdt);
+ #if defined(CONFIG_ANDROID_BOOT_IMAGE) && defined(CONFIG_OF_LIBFDT_OVERLAY)
+-	android_fdt_overlay_apply((void *)fdt);
++	if (!IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP))
++		android_fdt_overlay_apply((void *)fdt);
+ #endif
+ 
+ 	return 0;
+@@ -555,6 +558,9 @@ int rockchip_read_dtb_file(void *fdt)
+ 
+ int rockchip_ram_read_dtb_file(void *img, void *fdt)
+ {
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	return -EACCES;
++#else
+ 	int format;
+ 	int ret;
+ 
+@@ -572,7 +578,7 @@ int rockchip_ram_read_dtb_file(void *img, void *fdt)
+ 		offset = hdr->page_size + ALIGN(hdr->kernel_size, hdr->page_size) +
+ 			ALIGN(hdr->ramdisk_size, hdr->page_size);
+ #ifdef CONFIG_ROCKCHIP_RESOURCE_IMAGE
+-		ret = resource_setup_ram_list(dev_desc, (void *)hdr + offset);
++		ret = resource_setup_ram_list(dev_desc, (void *)hdr + offset, 0);
+ 		if (ret)
+ 			return ret;
+ 
+@@ -614,7 +620,7 @@ int rockchip_ram_read_dtb_file(void *img, void *fdt)
+ 		if (!dev_desc)
+ 			return -ENODEV;
+ 
+-		ret = resource_setup_ram_list(dev_desc, (void *)data);
++		ret = resource_setup_ram_list(dev_desc, data, size);
+ 		if (ret) {
+ 			printf("resource_setup_ram_list fail, ret=%d\n", ret);
+ 			return ret;
+@@ -643,4 +649,5 @@ int rockchip_ram_read_dtb_file(void *img, void *fdt)
+ #endif
+ 
+ 	return -EINVAL;
++#endif
+ }
+diff --git a/arch/arm/mach-rockchip/fit.c b/arch/arm/mach-rockchip/fit.c
+index 310bb57dd81dc2666e846e97a732fe582a905556..9f6f083359b455fa26c6429a60b586d6fe7b6f67 100644
+--- a/arch/arm/mach-rockchip/fit.c
++++ b/arch/arm/mach-rockchip/fit.c
+@@ -143,7 +143,7 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
+ 	__maybe_unused int conf_noffset;
+ 	disk_partition_t part;
+ 	char *part_name = PART_BOOT;
+-	void *fit, *fdt;
++	void *fit = NULL, *fdt;
+ 	int blk_num;
+ 
+ #ifndef CONFIG_ANDROID_AB
+@@ -158,6 +158,8 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
+ 
+ 	*out_part = part;
+ 	blk_num = DIV_ROUND_UP(sizeof(struct fdt_header), dev_desc->blksz);
++	if (blk_num > part.size)
++		return NULL;
+ 	fdt = memalign(ARCH_DMA_MINALIGN, blk_num * dev_desc->blksz);
+ 	if (!fdt)
+ 		return NULL;
+@@ -177,7 +179,13 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
+ 		goto fail;
+ 	}
+ 
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	if (fit_payload_check_header(fdt, FIT_PAYLOAD_MAX_HEADER))
++		goto fail;
++#endif
+ 	blk_num = DIV_ROUND_UP(fdt_totalsize(fdt), dev_desc->blksz);
++	if (!blk_num || blk_num > part.size)
++		goto fail;
+ 	fit = memalign(ARCH_DMA_MINALIGN, blk_num * dev_desc->blksz);
+ 	if (!fit) {
+ 		debug("No memory\n");
+@@ -185,14 +193,18 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
+ 	}
+ 
+ 	if (blk_dread(dev_desc, part.start, blk_num, fit) != blk_num) {
+-		free(fit);
+ 		debug("Failed to read fit blob\n");
+ 		goto fail;
+ 	}
+ 
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	if (fit_payload_check_header(fit, blk_num * dev_desc->blksz) ||
++	    fit_payload_verify_config(fit) < 0)
++		goto fail;
++#else
+ #ifdef CONFIG_FIT_SIGNATURE
+ 	if (!verify)
+-		return fit;
++		goto done;
+ 
+ 	conf_noffset = fit_conf_get_node(fit, NULL); /* NULL for default conf */
+ 	if (conf_noffset < 0)
+@@ -207,9 +219,15 @@ static void *fit_get_blob(struct blk_desc *dev_desc,
+ 	}
+ 	puts("\n");
+ #endif
++#endif
++#if defined(CONFIG_FIT_SIGNATURE) && !defined(CONFIG_ROCKCHIP_FIT_NO_OTP)
++done:
++#endif
++	free(fdt);
+ 	return fit;
+ 
+ fail:
++	free(fit);
+ 	free(fdt);
+ 	return NULL;
+ }
+@@ -245,10 +263,16 @@ static int fit_image_fixup_alloc(const void *fit, const char *prop_name,
+  * 2. Additionally increase size with CONFIG_SYS_FDT_PAD to reserve
+  *    some space for adding more props to dtb afterwards.
+  */
+-	if (!strcmp(prop_name, FIT_FDT_PROP) && !fdt_check_header(gd->fdt_blob))
+-		size = ((size > fdt_totalsize(gd->fdt_blob)) ?
+-			 size : fdt_totalsize(gd->fdt_blob)) +
+-			 CONFIG_SYS_FDT_PAD;
++	if (!strcmp(prop_name, FIT_FDT_PROP)) {
++		const void *dtb = gd->fdt_blob;
++
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++		dtb = fit_image_verified_dtb(fit);
++#endif
++		if (dtb && !fdt_check_header(dtb))
++			size = max_t(ulong, size, fdt_totalsize(dtb)) +
++			       CONFIG_SYS_FDT_PAD;
++	}
+ 
+ 	if (!sysmem_alloc_base(mem, (phys_addr_t)addr,
+ 			       ALIGN(size, RK_BLK_SIZE)))
+@@ -351,7 +375,7 @@ static int fit_image_get_subnode(const void *fit, int noffset, const char *name)
+ 	return -ENOENT;
+ }
+ 
+-static int fit_image_load_one(const void *fit, struct blk_desc *dev_desc,
++static __maybe_unused int fit_image_load_one(const void *fit, struct blk_desc *dev_desc,
+ 			      disk_partition_t *part, char *prop_name,
+ 			      void *data, int check_hash)
+ {
+@@ -424,31 +448,57 @@ void *fit_image_load_bootables(ulong *size)
+ 	struct blk_desc *dev_desc;
+ 	disk_partition_t part;
+ 	int blk_num;
+-	void *fit;
++	void *fit, *header;
+ 
+ 	dev_desc = rockchip_get_bootdev();
+ 	if (!dev_desc)
+ 		return NULL;
+ 
+-	fit = fit_get_blob(dev_desc, &part, false);
+-	if (!fit) {
++	header = fit_get_blob(dev_desc, &part, false);
++	if (!header) {
+ 		FIT_I("No fit blob\n");
+ 		return NULL;
+ 	}
+ 
+-	*size = fit_image_get_bootables_size(fit);
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	static const char *const props[] = {
++		FIT_KERNEL_PROP, FIT_FDT_PROP, FIT_RAMDISK_PROP, FIT_MULTI_PROP,
++	};
++	ulong offset, len, limit;
++	int conf, i, node;
++
++	conf = fit_conf_get_node(header, NULL);
++	limit = min_t(u64, part.size, ULONG_MAX / dev_desc->blksz) * dev_desc->blksz;
++	*size = 0;
++	for (i = 0; i < ARRAY_SIZE(props); i++) {
++		node = fit_conf_get_prop_node(header, conf, props[i]);
++		if (fit_payload_range(header, node, limit, &offset, &len)) {
++			free(header);
++			return NULL;
++		}
++		*size = max(*size, offset + len);
++	}
++#else
++	*size = fit_image_get_bootables_size(header);
++#endif
++	free(header);
+ 	if (*size == 0) {
+ 		FIT_I("No bootable image\n");
+ 		return NULL;
+ 	}
+ 
+ 	blk_num = DIV_ROUND_UP(*size, dev_desc->blksz);
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	if (blk_num <= 0 || blk_num > part.size)
++		return NULL;
++#endif
+ 	fit = sysmem_alloc(MEM_FIT, blk_num * dev_desc->blksz);
+ 	if (!fit)
+ 		return NULL;
+ 
+ 	if (blk_dread(dev_desc, part.start, blk_num, fit) != blk_num) {
+ 		FIT_I("Failed to load bootable images\n");
++		sysmem_free((phys_addr_t)fit);
+ 		return NULL;
+ 	}
+ 
+@@ -463,11 +513,84 @@ static void fit_msg(const void *fit)
+ }
+ 
+ #ifdef CONFIG_ROCKCHIP_RESOURCE_IMAGE
+-ulong fit_image_init_resource(struct blk_desc *dev_desc)
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++static void *early_resource;
++static void *boot_dtb;
++static const void *boot_dtb_fit;
++
++const void *fit_image_verified_dtb(const void *fit)
++{
++	return fit == boot_dtb_fit ? boot_dtb : NULL;
++}
++
++void fit_image_finish_verified(const void *fit)
++{
++	if (boot_dtb_fit == fit) {
++		resource_destroy();
++		free(boot_dtb);
++		boot_dtb = NULL;
++		boot_dtb_fit = NULL;
++	}
++	sysmem_free((phys_addr_t)fit);
++}
++
++/*
++ * Authenticate the exact in-memory copy selected for boot. Never reuse
++ * the early resource cache (the boot device or recovery mode can change).
++ */
++int fit_image_prepare_verified(const void *fit, ulong size)
++{
++	static const char *const props[] = {
++		FIT_KERNEL_PROP, FIT_FDT_PROP, FIT_RAMDISK_PROP, FIT_MULTI_PROP,
++	};
++	const void *resource = NULL;
++	ulong offset, len, resource_size = 0;
++	char *hash;
++	int hash_size;
++	int conf, i, node, ret;
++
++	if (fit_payload_check_header(fit, size))
++		return -EINVAL;
++	conf = fit_payload_verify_config(fit);
++	if (conf < 0)
++		return conf;
++	for (i = 0; i < ARRAY_SIZE(props); i++) {
++		node = fit_conf_get_prop_node(fit, conf, props[i]);
++		ret = fit_payload_range(fit, node, size, &offset, &len);
++		if (ret)
++			return ret;
++		ret = fit_payload_verify_data(fit, node, fit + offset, len);
++		if (ret)
++			return ret;
++		if (!strcmp(props[i], FIT_MULTI_PROP)) {
++			resource = fit + offset;
++			resource_size = len;
++		}
++	}
++	puts("\n");
++
++	resource_destroy();
++	free(early_resource);
++	early_resource = NULL;
++	boot_dtb_fit = fit;
++	ret = resource_setup_ram_list(NULL, resource, resource_size);
++	if (ret)
++		return ret;
++	/* Do not let a missing resource DTB trigger a storage rescan. */
++	if (list_empty(&entry_head))
++		return -ENOENT;
++
++	boot_dtb = malloc(RESOURCE_VERIFIED_DTB_MAX);
++	if (!boot_dtb)
++		return -ENOMEM;
++	return rockchip_read_resource_dtb(boot_dtb, &hash, &hash_size);
++}
++#endif
++
++int fit_image_init_resource(struct blk_desc *dev_desc)
+ {
+ 	disk_partition_t part;
+ 	void *fit, *buf;
+-	int offset, size;
+ 	int ret = 0;
+ 
+ 	if (!dev_desc)
+@@ -477,31 +600,72 @@ ulong fit_image_init_resource(struct blk_desc *dev_desc)
+ 	if (!fit)
+ 		return -EAGAIN;
+ 
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	ulong offset, size, limit, blocks;
++	int conf, node;
++
++	if (early_resource) {
++		free(early_resource);
++		early_resource = NULL;
++	}
++	conf = fit_conf_get_node(fit, NULL);
++	node = fit_conf_get_prop_node(fit, conf, FIT_MULTI_PROP);
++	limit = min_t(u64, part.size, ULONG_MAX / dev_desc->blksz) * dev_desc->blksz;
++	ret = fit_payload_range(fit, node, limit, &offset, &size);
++	if (ret || offset % dev_desc->blksz) {
++		ret = -EINVAL;
++		goto out;
++	}
++	blocks = DIV_ROUND_UP(size, dev_desc->blksz);
++	buf = memalign(ARCH_DMA_MINALIGN, blocks * dev_desc->blksz);
++	if (!buf) {
++		ret = -ENOMEM;
++		goto out;
++	}
++	if (blk_dread(dev_desc, part.start + offset / dev_desc->blksz,
++		      blocks, buf) != blocks)
++		ret = -EIO;
++	else
++		ret = fit_payload_verify_data(fit, node, buf, size);
++	if (ret)
++		goto free_buf;
++#else
++	int offset, size;
++
+ 	ret = fdt_image_get_offset_size(fit, FIT_MULTI_PROP, &offset, &size);
+ 	if (ret)
+-		return -EINVAL;
++		goto out;
+ 
+ 	buf = memalign(ARCH_DMA_MINALIGN, ALIGN(size, dev_desc->blksz));
+-	if (!buf)
+-		return -ENOMEM;
++	if (!buf) {
++		ret = -ENOMEM;
++		goto out;
++	}
+ 
+ 	printf("RESC: '%s', blk@0x%08lx\n", part.name,
+ 	       part.start + ((FIT_ALIGN(fdt_totalsize(fit)) + offset) / dev_desc->blksz));
+ 	ret = fit_image_load_one(fit, dev_desc, &part, FIT_MULTI_PROP, buf, 1);
+ 	if (ret)
+-		return ret;
++		goto free_buf;
++#endif
+ 
+-	ret = resource_setup_ram_list(dev_desc, buf);
++	ret = resource_setup_ram_list(dev_desc, buf, size);
+ 	if (ret) {
+ 		FIT_I("Failed to setup resource ram list, ret=%d\n", ret);
+-		free(fit);
+-		return ret;
++		goto free_buf;
+ 	}
+ 
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	early_resource = buf;
++	puts("\n");
++#endif
+ 	fit_msg(fit);
++	goto out;
++free_buf:
++	free(buf);
++out:
+ 	free(fit);
+-
+-	return 0;
++	return ret;
+ }
+ #else
+ int fit_image_read_dtb(void *fdt_addr)
+diff --git a/arch/arm/mach-rockchip/fit_misc.c b/arch/arm/mach-rockchip/fit_misc.c
+index 1ec4826764396c379a11c75f3ca92037941917c7..4e0f976f438097fdbbe2133097282e95dcc5e686 100644
+--- a/arch/arm/mach-rockchip/fit_misc.c
++++ b/arch/arm/mach-rockchip/fit_misc.c
+@@ -15,6 +15,7 @@
+ #include <optee_include/OpteeClientInterface.h>
+ #include <optee_include/tee_api_defines.h>
+ #include <asm/arch/rk_atags.h>
++#include <asm/arch/fit.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -166,12 +167,21 @@ int board_fit_image_post_process(void *fit, int node, ulong *load_addr,
+ #if CONFIG_IS_ENABLED(USING_KERNEL_DTB)
+ 	/* Avoid overriding processed(overlay, hw-dtb, ...) kernel dtb */
+ 	if (fit_image_check_type(fit, node, IH_TYPE_FLATDT)) {
++#if defined(CONFIG_ROCKCHIP_FIT_NO_OTP) && !defined(CONFIG_SPL_BUILD)
++		const void *dtb = fit_image_verified_dtb(fit);
++
++		if (!dtb)
++			return -EACCES;
++		*src_addr = (void *)dtb;
++		*src_len = fdt_totalsize(dtb);
++#else
+ 		if ((gd->flags & GD_FLG_KDTB_READY) && !gd->fdt_blob_kern) {
+ 			*src_addr = (void *)gd->fdt_blob;
+ 			*src_len = (size_t)fdt_totalsize(gd->fdt_blob);
+ 		} else {
+ 			printf("   Using fdt from load-in fdt\n");
+ 		}
++#endif
+ 	}
+ #endif
+ 
+diff --git a/arch/arm/mach-rockchip/kernel_dtb.c b/arch/arm/mach-rockchip/kernel_dtb.c
+index 45ff2f93541e7ecc208e7e8295cf010e15b5c543..3885aee618a25fdda70f1024857619fda0cc4c66 100644
+--- a/arch/arm/mach-rockchip/kernel_dtb.c
++++ b/arch/arm/mach-rockchip/kernel_dtb.c
+@@ -273,7 +273,7 @@ static int mmc_dm_reinit(void)
+ 	return 0;
+ }
+ 
+-#ifdef CONFIG_EMBED_KERNEL_DTB
++#if defined(CONFIG_EMBED_KERNEL_DTB) && !defined(CONFIG_ROCKCHIP_FIT_NO_OTP)
+ static void *embedded_kdtb(void)
+ {
+ 	const void *fdt_blob_kern = gd->fdt_blob_kern;
+@@ -331,7 +331,7 @@ int init_kernel_dtb(void)
+ 		return -ENODEV;
+ 	}
+ 
+-#ifdef CONFIG_EMBED_KERNEL_DTB_ALWAYS
++#if defined(CONFIG_EMBED_KERNEL_DTB_ALWAYS) && !defined(CONFIG_ROCKCHIP_FIT_NO_OTP)
+ 	printf("Always embed kernel dtb\n");
+ 	goto dtb_embed;
+ #endif
+@@ -339,7 +339,7 @@ int init_kernel_dtb(void)
+ 	if (!ret)
+ 		goto dtb_okay;
+ 
+-#ifdef CONFIG_EMBED_KERNEL_DTB
++#if defined(CONFIG_EMBED_KERNEL_DTB) && !defined(CONFIG_ROCKCHIP_FIT_NO_OTP)
+ #ifdef CONFIG_EMBED_KERNEL_DTB_ALWAYS
+ dtb_embed:
+ #endif
+diff --git a/arch/arm/mach-rockchip/resource_img.c b/arch/arm/mach-rockchip/resource_img.c
+index b80af4a6a879c565ab9f3f1baa1f18af3c73d72c..f830490c3f72392643ce90ec80f3395de8b35e07 100644
+--- a/arch/arm/mach-rockchip/resource_img.c
++++ b/arch/arm/mach-rockchip/resource_img.c
+@@ -11,6 +11,7 @@
+ #include <linux/libfdt.h>
+ #include <linux/list.h>
+ #include <asm/arch/resource_img.h>
++#include "resource_bounds.h"
+ #include <asm/arch/rk_hwid.h>
+ #include <asm/arch/uimage.h>
+ #include <asm/arch/fit.h>
+@@ -95,7 +96,7 @@ struct resource_entry {
+ 
+ LIST_HEAD(entry_head);
+ 
+-static int resource_check_header(struct resource_img_hdr *hdr)
++static int resource_check_header(const struct resource_img_hdr *hdr)
+ {
+ 	return memcmp(RESOURCE_MAGIC, hdr->magic, RESOURCE_MAGIC_SIZE);
+ }
+@@ -112,7 +113,7 @@ static void resource_dump(struct resource_file *f)
+ 
+ static int resource_add_file(const char *name, u32 size,
+ 			     ulong blk_start,  u32 blk_offset,
+-			     char *hash, u32 hash_size,
++			     const char *hash, u32 hash_size,
+ 			     bool in_ram)
+ {
+ 	struct resource_file *f;
+@@ -142,7 +143,8 @@ static int resource_add_file(const char *name, u32 size,
+ 	f->blk_start  = blk_start;
+ 	f->blk_offset = blk_offset;
+ 	f->hash_size  = hash_size;
+-	memcpy(f->hash, hash, hash_size);
++	if (hash_size)
++		memcpy(f->hash, hash, hash_size);
+ #ifdef DEBUG
+ 	resource_dump(f);
+ #endif
+@@ -151,7 +153,12 @@ static int resource_add_file(const char *name, u32 size,
+ 
+ void resource_destroy(void)
+ {
+-	INIT_LIST_HEAD(&entry_head);
++	struct list_head *node, *next;
++
++	list_for_each_safe(node, next, &entry_head) {
++		list_del(node);
++		free(list_entry(node, struct resource_file, link));
++	}
+ }
+ 
+ #ifdef CONFIG_ANDROID_BOOT_IMAGE
+@@ -222,46 +229,63 @@ static int resource_setup_logo_bmp(struct blk_desc *desc)
+ #endif
+ 
+ static int resource_setup_list(struct blk_desc *desc, ulong blk_start,
+-			       void *resc_hdr, bool in_ram)
++			       const void *resc_hdr, bool in_ram, size_t size)
+ {
+-	struct resource_img_hdr *hdr = resc_hdr;
+-	struct resource_entry *et;
+-	u32 i, stride;
+-	void *pos;
++	const struct resource_img_hdr *hdr = resc_hdr;
++	const struct resource_entry *et;
++	size_t blksz = in_ram ? RESOURCE_BLOCK_SIZE : desc->blksz;
++	size_t start = hdr->c_offset * blksz;
++	size_t stride = hdr->e_blks * blksz;
++	size_t i;
++	int ret;
+ 
+-	pos = (void *)hdr + hdr->c_offset * desc->blksz;
+-	stride = hdr->e_blks * desc->blksz;
++	if (size && (start < sizeof(*hdr) ||
++		     !resource_table_fits(size, start, stride, hdr->e_nums, sizeof(*et))))
++		return -EINVAL;
+ 
+ 	for (i = 0; i < hdr->e_nums; i++) {
+-		et = pos + (i * stride);
++		et = resc_hdr + start + i * stride;
+ 		if (memcmp(et->tag, ENTRY_TAG, ENTRY_TAG_SIZE))
+ 			continue;
+-
+-		resource_add_file(et->name, et->size,
+-				  blk_start, et->blk_offset,
+-				  et->hash, et->hash_size, in_ram);
++		if (!memchr(et->name, '\0', sizeof(et->name)) ||
++		    et->hash_size > sizeof(et->hash) ||
++		    et->size > INT_MAX ||
++		    (size && (!resource_span_fits(size, et->blk_offset, et->size) ||
++			      et->blk_offset < (start + hdr->e_nums * stride) / blksz)))
++			return -EINVAL;
++
++		ret = resource_add_file(et->name, et->size,
++					blk_start, et->blk_offset,
++					et->hash, et->hash_size, in_ram);
++		if (ret)
++			return ret;
+ 	}
+ 
+ #ifdef CONFIG_ANDROID_BOOT_IMAGE
+ 	/* For embedded resource.img file, we don't have a valid 'desc' */
+-	if (desc->if_type != IF_TYPE_UNKNOWN)
++	if (!IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP) && desc &&
++	    desc->if_type != IF_TYPE_UNKNOWN)
+ 		resource_setup_logo_bmp(desc);
+ #endif
+ 	return 0;
+ }
+ 
+-int resource_setup_ram_list(struct blk_desc *desc, void *hdr)
++int resource_setup_ram_list(struct blk_desc *desc, const void *hdr, size_t size)
+ {
+-	if (!desc)
+-		return -ENODEV;
++	int ret;
+ 
+-	if (resource_check_header(hdr)) {
++	if (!hdr || (size && size < sizeof(struct resource_img_hdr)) ||
++	    (IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP) && !size) ||
++	    resource_check_header(hdr)) {
+ 		printf("RESC: invalid\n");
+ 		return -EINVAL;
+ 	}
+ 
+ 	/* @blk_start: set as 'hdr' point addr, to be used in byte */
+-	return resource_setup_list(desc, (ulong)hdr, hdr, true);
++	ret = resource_setup_list(desc, (ulong)hdr, hdr, true, size);
++	if (ret && size)
++		resource_destroy();
++	return ret;
+ }
+ 
+ #ifdef CONFIG_ANDROID_BOOT_IMAGE
+@@ -309,7 +333,7 @@ static int resource_setup_blk_list(struct blk_desc *desc, ulong blk_start)
+ 		goto out;
+ 	}
+ 
+-	resource_setup_list(desc, blk_start, hdr, false);
++	resource_setup_list(desc, blk_start, hdr, false, 0);
+ out:
+ 	free(hdr);
+ 
+@@ -344,7 +368,7 @@ static int resource_init(struct blk_desc *desc,
+ 		 * unlock=1: resc_buf is 0.
+ 		 */
+ 		if (resc_buf && !resource_check_header((void *)resc_buf))
+-			return resource_setup_ram_list(desc, (void *)resc_buf);
++			return resource_setup_ram_list(desc, (void *)resc_buf, 0);
+ 	}
+ 
+ #endif
+@@ -384,7 +408,7 @@ static int resource_scan(void)
+ 
+ #ifdef CONFIG_ROCKCHIP_FIT_IMAGE
+ 	ret = fit_image_init_resource(desc);
+-	if (!ret || ret != -EAGAIN)
++	if (IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP) || ret != -EAGAIN)
+ 		return ret;
+ #endif
+ #ifdef CONFIG_ROCKCHIP_UIMAGE
+@@ -443,7 +467,7 @@ int rockchip_read_resource_file(void *buf, const char *name, int blk_offset, int
+ 	struct blk_desc *desc;
+ 	struct resource_file *f;
+ 	int blk_cnt;
+-	int blksz;
++	ulong remaining, offset;
+ 	ulong pos;
+ 
+ 	f = resource_get_file(name);
+@@ -452,14 +476,19 @@ int rockchip_read_resource_file(void *buf, const char *name, int blk_offset, int
+ 		return -ENOENT;
+ 	}
+ 
+-	if (len <= 0 || len > f->size)
+-		len = f->size;
+-
+ 	if (f->in_ram) {
+-		blksz = desc ? desc->blksz : 512;
+-		pos = f->blk_start + (f->blk_offset + blk_offset) * blksz;
++		if (blk_offset < 0 ||
++		    !resource_span_fits(f->size, blk_offset, 0))
++			return -EINVAL;
++		offset = (ulong)blk_offset * RESOURCE_BLOCK_SIZE;
++		remaining = f->size - offset;
++		if (len <= 0 || len > remaining)
++			len = remaining;
++		pos = f->blk_start + f->blk_offset * RESOURCE_BLOCK_SIZE + offset;
+ 		memcpy(buf, (char *)pos, len);
+ 	} else {
++		if (len <= 0 || len > f->size)
++			len = f->size;
+ 		desc = rockchip_get_bootdev();
+ 		if (!desc)
+ 			return -ENODEV;
+@@ -513,11 +542,16 @@ int rockchip_read_resource_dtb(void *fdt_addr, char **hash, int *hash_size)
+ 	if (!f)
+ 		return -ENODEV;
+ 
++	if (IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP) &&
++	    (f->size < sizeof(struct fdt_header) ||
++	     f->size > RESOURCE_VERIFIED_DTB_MAX))
++		return -EINVAL;
+ 	ret = rockchip_read_resource_file(fdt_addr, f->name, 0, 0);
+ 	if (ret < 0)
+ 		return ret;
+ 
+-	if (fdt_check_header(fdt_addr))
++	if (fdt_check_header(fdt_addr) ||
++	    (IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP) && fdt_totalsize(fdt_addr) > ret))
+ 		return -EBADF;
+ 
+ 	*hash = f->hash;
+@@ -540,7 +574,7 @@ int rockchip_read_ram_resource_dtb(void *resc_addr, void *fdt_addr)
+ 
+ 	desc.if_type = IF_TYPE_UNKNOWN;
+ 	desc.blksz = 512;
+-	ret = resource_setup_ram_list(&desc, resc_addr);
++	ret = resource_setup_ram_list(&desc, resc_addr, 0);
+ 	if (ret)
+ 		return ret;
+ 
+diff --git a/arch/arm/mach-rockchip/uimage.c b/arch/arm/mach-rockchip/uimage.c
+index e5f84169629e8c989663cfbce5a42c7b2858245d..fc439816639e25e3fbc9fe4978fbacc1b1ecb524 100644
+--- a/arch/arm/mach-rockchip/uimage.c
++++ b/arch/arm/mach-rockchip/uimage.c
+@@ -223,7 +223,7 @@ int uimage_init_resource(struct blk_desc *dev_desc)
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = resource_setup_ram_list(dev_desc, buf);
++	ret = resource_setup_ram_list(dev_desc, buf, size);
+ 	if (ret) {
+ 		UIMG_I("Failed to setup resource ram list, ret=%d\n", ret);
+ 		return ret;
+diff --git a/cmd/bootfit.c b/cmd/bootfit.c
+index bd40a7d64f84ab82095d86cff00852544e1a870b..9e42b51d32ab5e5e83978245c5cf0b3dd0ec0537 100644
+--- a/cmd/bootfit.c
++++ b/cmd/bootfit.c
+@@ -11,6 +11,7 @@
+ #include <image.h>
+ #include <malloc.h>
+ #include <sysmem.h>
++#include <video_rockchip.h>
+ #include <asm/arch/fit.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+@@ -20,6 +21,7 @@ static void *do_boot_fit_storage(ulong *size)
+ 	return fit_image_load_bootables(size);
+ }
+ 
++#ifndef CONFIG_ROCKCHIP_FIT_NO_OTP
+ static void *do_boot_fit_ram(char *const argv[], ulong *data_size)
+ {
+ 	void *fit;
+@@ -46,6 +48,7 @@ static void *do_boot_fit_ram(char *const argv[], ulong *data_size)
+ 
+ 	return fit;
+ }
++#endif
+ 
+ /*
+  * argc == 1:
+@@ -61,18 +64,26 @@ static int do_boot_fit(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
+ 	char *bootm_args[1];
+ 	char fit_addr[12];
+ 	ulong size;
+-	void *fit;
++	void *fit = NULL;
+ 	int ret;
+ 
+ 	if (argc > 2)
+ 		return CMD_RET_USAGE;
+ 
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	if (argc != 1) {
++		FIT_I("RAM boot disabled by verified payload policy\n");
++		return CMD_RET_FAILURE;
++	}
++	fit = do_boot_fit_storage(&size);
++#else
+ 	printf("## Booting FIT Image ");
+ 
+ 	if (argc == 1)
+ 		fit = do_boot_fit_storage(&size);
+ 	else
+ 		fit = do_boot_fit_ram(argv, &size);
++#endif
+ 
+ 	if (!fit) {
+ 		FIT_I("No FIT image\n");
+@@ -84,10 +95,26 @@ static int do_boot_fit(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
+ 		goto out;
+ 	}
+ 
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	/* Wait for any uses of the early resource before switching storage. */
++	smp_event1(SEVT_2, STID_16);
++	ret = fit_image_prepare_verified(fit, size);
++	if (ret) {
++		FIT_I("Selected boot image rejected (error %d)\n", ret);
++		goto out;
++	}
++	printf("## Booting verified FIT Image ");
++#endif
++
+ 	/* fixup entry/load and alloc sysmem */
+ 	if (fit_image_pre_process(fit))
+ 		goto out;
+ 
++#if defined(CONFIG_ROCKCHIP_FIT_NO_OTP) && defined(CONFIG_DRM_ROCKCHIP)
++	if (rockchip_get_boot_mode() != BOOT_MODE_QUIESCENT)
++		rockchip_show_logo();
++#endif
++
+ 	env_set("bootm-no-reloc", "y");
+ 	snprintf(fit_addr, sizeof(fit_addr), "0x%lx", (ulong)fit);
+ 	bootm_args[0] = fit_addr;
+@@ -122,18 +149,29 @@ static int do_boot_fit(cmd_tbl_t *cmdtp, int flag, int argc, char *const argv[])
+ 		BOOTM_STATE_OS_PREP | BOOTM_STATE_OS_FAKE_GO |
+ 		BOOTM_STATE_OS_GO, &images, 1);
+ 
+-	if (ret && argc != 1) {
++	if (ret && (argc != 1 || IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP))) {
++#ifndef CONFIG_ROCKCHIP_FIT_NO_OTP
+ 		fit_image_fail_process(fit);
++#endif
+ 		goto out;
+ 	}
+ 
+ 	return CMD_RET_SUCCESS;
+ out:
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	if (fit)
++		fit_image_finish_verified(fit);
++#endif
+ 	return CMD_RET_FAILURE;
+ }
+ 
+ U_BOOT_CMD_ALWAYS(
+ 	boot_fit,  2,     1,      do_boot_fit,
++#ifdef CONFIG_ROCKCHIP_FIT_NO_OTP
++	"Boot verified FIT from the selected boot/recovery partition",
++	"boot_fit"
++#else
+ 	"Boot FIT Image from memory or boot/recovery partition",
+ 	"boot_fit [addr]"
++#endif
+ );
+diff --git a/common/image-sig.c b/common/image-sig.c
+index a2259b21a18b96ce3cf0e4b07caae1abae7f3fa1..f2ca58f6e0079fa82dbdd2c2481a820693b66729 100644
+--- a/common/image-sig.c
++++ b/common/image-sig.c
+@@ -338,8 +338,137 @@ int fit_image_verify_required_sigs(const void *fit, int image_noffset,
+ 	return 0;
+ }
+ 
+-int fit_config_check_sig(const void *fit, int noffset, int required_keynode,
+-			 char **err_msgp)
++#if defined(USE_HOSTCC) || (defined(CONFIG_ROCKCHIP_FIT_NO_OTP) && \
++			   !defined(CONFIG_SPL_BUILD))
++static const char *const payload_props[] = {
++	FIT_KERNEL_PROP, FIT_FDT_PROP, FIT_RAMDISK_PROP, FIT_MULTI_PROP,
++};
++
++static bool payload_node_covered(const void *fit, int node,
++				 char * const paths[], int count)
++{
++	char path[200];
++	int i;
++
++	if (fdt_get_path(fit, node, path, sizeof(path)))
++		return false;
++	for (i = 0; i < count; i++)
++		if (!strcmp(path, paths[i]))
++			return true;
++	return false;
++}
++
++static int payload_sha256_node(const void *fit, int node)
++{
++	int hash;
++
++	fdt_for_each_subnode(hash, fit, node) {
++		const char *name = fdt_get_name(fit, hash, NULL);
++		const char *algo;
++		int len;
++
++		if (strncmp(name, FIT_HASH_NODENAME, strlen(FIT_HASH_NODENAME)))
++			continue;
++		algo = fdt_getprop(fit, hash, FIT_ALGO_PROP, &len);
++		if (algo && len == sizeof("sha256") && !memcmp(algo, "sha256", len) &&
++		    !fdt_getprop(fit, hash, FIT_IGNORE_PROP, NULL))
++			return hash;
++	}
++	return -ENOENT;
++}
++
++static bool payload_coverage(const void *fit, int conf, char * const paths[],
++			     int count)
++{
++	int i;
++
++	if (!payload_node_covered(fit, conf, paths, count) ||
++	    fdt_getprop(fit, conf, FIT_LOADABLE_PROP, NULL) ||
++	    fdt_getprop(fit, conf, FIT_FPGA_PROP, NULL))
++		return false;
++
++	for (i = 0; i < ARRAY_SIZE(payload_props); i++) {
++		const char *prop = payload_props[i];
++		int node, hash;
++
++		if (fdt_stringlist_count(fit, conf, prop) != 1)
++			return false;
++		node = fit_conf_get_prop_node(fit, conf, prop);
++		if (node < 0 || !payload_node_covered(fit, node, paths, count))
++			return false;
++		hash = payload_sha256_node(fit, node);
++		if (hash < 0 || !payload_node_covered(fit, hash, paths, count))
++			return false;
++	}
++
++	return true;
++}
++
++/* The verified profile packages external data with mkimage -E -p. */
++int fit_payload_check_header(const void *fit, size_t available)
++{
++	ulong size, start;
++
++	if (available < sizeof(struct fdt_header) || fdt_check_header(fit))
++		return -EINVAL;
++	size = fdt_totalsize(fit);
++	if (size < sizeof(struct fdt_header) || size > FIT_PAYLOAD_MAX_HEADER ||
++	    size > available)
++		return -EINVAL;
++	start = fdt_off_dt_struct(fit);
++	if (start < sizeof(struct fdt_header) || start > size ||
++	    fdt_size_dt_struct(fit) > size - start)
++		return -EINVAL;
++	start = fdt_off_dt_strings(fit);
++	if (start < sizeof(struct fdt_header) || start > size ||
++	    fdt_size_dt_strings(fit) > size - start)
++		return -EINVAL;
++	return 0;
++}
++
++int fit_payload_range(const void *fit, int node, ulong limit,
++		      ulong *offset, ulong *size)
++{
++	const fdt32_t *pos, *len;
++	int pos_len, size_len;
++
++	if (node < 0 || fdt_getprop(fit, node, FIT_DATA_PROP, NULL) ||
++	    fdt_getprop(fit, node, FIT_DATA_OFFSET_PROP, NULL))
++		return -EINVAL;
++	pos = fdt_getprop(fit, node, FIT_DATA_POSITION_PROP, &pos_len);
++	len = fdt_getprop(fit, node, FIT_DATA_SIZE_PROP, &size_len);
++	if (!pos || pos_len != sizeof(*pos) || !len || size_len != sizeof(*len))
++		return -EINVAL;
++	*offset = fdt32_to_cpu(*pos);
++	*size = fdt32_to_cpu(*len);
++	if (*offset < FIT_ALIGN(fdt_totalsize(fit)) ||
++	    *offset > INT_MAX || *offset > limit ||
++	    !*size || *size > INT_MAX || *size > limit - *offset)
++		return -EINVAL;
++	return 0;
++}
++
++int fit_payload_verify_data(const void *fit, int node, const void *data,
++			    size_t size)
++{
++	int hash = payload_sha256_node(fit, node);
++	char *err = "";
++
++	if (hash < 0 || fit_image_check_hash(fit, hash, data, size, &err)) {
++		printf("FIT payload hash failed for '%s': %s\n",
++		       fdt_get_name(fit, node, NULL), err);
++		return -EACCES;
++	}
++	return 0;
++}
++#define FIT_PAYLOAD_POLICY 1
++#else
++#define FIT_PAYLOAD_POLICY 0
++#endif
++
++static int fit_config_check_sig(const void *fit, int noffset,
++				int required_keynode, int payload_conf,
++				char **err_msgp)
+ {
+ 	char * const exc_prop[] = {"data"};
+ 	const char *prop, *end, *name;
+@@ -356,9 +485,29 @@ int fit_config_check_sig(const void *fit, int noffset, int required_keynode,
+ 	      fit_get_name(fit, noffset, NULL),
+ 	      fit_get_name(gd_fdt_blob(), required_keynode, NULL));
+ 	*err_msgp = NULL;
++	if (payload_conf >= 0) {
++		const char *algo = fdt_getprop(fit, noffset, FIT_ALGO_PROP, &prop_len);
++
++		if (!algo || prop_len != sizeof("sha256,rsa2048") ||
++		    memcmp(algo, "sha256,rsa2048", prop_len)) {
++			*err_msgp = "Invalid payload signature algorithm";
++			return -1;
++		}
++		algo = fdt_getprop(fit, noffset, "padding", &prop_len);
++		if (!algo || prop_len != sizeof("pss") || memcmp(algo, "pss", prop_len)) {
++			*err_msgp = "Invalid payload signature padding";
++			return -1;
++		}
++		algo = fdt_getprop(fit, noffset, "key-name-hint", &prop_len);
++		if (!algo || prop_len <= 1 || algo[prop_len - 1]) {
++			*err_msgp = "Invalid payload key hint";
++			return -1;
++		}
++	}
+ 	if (fit_image_setup_verify(&info, fit, noffset, required_keynode,
+ 				   err_msgp))
+ 		return -1;
++	info.require_exact_key = payload_conf >= 0;
+ 
+ 	if (fit_image_hash_get_value(fit, noffset, &fit_value,
+ 				     &fit_value_len)) {
+@@ -368,14 +517,14 @@ int fit_config_check_sig(const void *fit, int noffset, int required_keynode,
+ 
+ 	/* Count the number of strings in the property */
+ 	prop = fdt_getprop(fit, noffset, "hashed-nodes", &prop_len);
+-	end = prop ? prop + prop_len : prop;
+-	for (name = prop, count = 0; name < end; name++)
+-		if (!*name)
+-			count++;
+-	if (!count) {
++	if (!prop || prop_len <= 0 || prop[prop_len - 1]) {
+ 		*err_msgp = "Can't get hashed-nodes property";
+ 		return -1;
+ 	}
++	end = prop + prop_len;
++	for (name = prop, count = 0; name < end; name++)
++		if (!*name)
++			count++;
+ 
+ 	/* Add a sanity check here since we are using the stack */
+ 	if (count > IMAGE_MAX_HASHED_NODES) {
+@@ -392,6 +541,13 @@ int fit_config_check_sig(const void *fit, int noffset, int required_keynode,
+ 		node_inc[i] = (char *)name;
+ 	}
+ 
++#if FIT_PAYLOAD_POLICY
++	if (payload_conf >= 0 && !payload_coverage(fit, payload_conf, node_inc, count)) {
++		*err_msgp = "Configuration does not authenticate all selected payloads";
++		return -1;
++	}
++#endif
++
+ 	/*
+ 	 * Each node can generate one region for each sub-node. Allow for
+ 	 * 7 sub-nodes (hash@1, signature@1, etc.) and some extra.
+@@ -418,7 +574,14 @@ int fit_config_check_sig(const void *fit, int noffset, int required_keynode,
+ 	}
+ 
+ 	/* Add the strings */
+-	strings = fdt_getprop(fit, noffset, "hashed-strings", NULL);
++	strings = fdt_getprop(fit, noffset, "hashed-strings", &prop_len);
++	if (payload_conf >= 0 &&
++	    (!strings || prop_len != 2 * sizeof(*strings) ||
++	     fdt32_to_cpu(strings[0]) != 0 ||
++	     fdt32_to_cpu(strings[1]) > fdt_size_dt_strings(fit))) {
++		*err_msgp = "Invalid hashed-strings range";
++		return -1;
++	}
+ 	if (strings) {
+ 		fdt_regions[count].offset = fdt_off_dt_strings(fit) +
+ 				fdt32_to_cpu(strings[0]);
+@@ -453,7 +616,7 @@ int fit_config_check_sig(const void *fit, int noffset, int required_keynode,
+ }
+ 
+ static int fit_config_verify_sig(const void *fit, int conf_noffset,
+-		const void *sig_blob, int sig_offset)
++		const void *sig_blob, int sig_offset, bool payload)
+ {
+ 	int noffset;
+ 	char *err_msg = "";
+@@ -467,6 +630,7 @@ static int fit_config_verify_sig(const void *fit, int conf_noffset,
+ 		if (!strncmp(name, FIT_SIG_NODENAME,
+ 			     strlen(FIT_SIG_NODENAME))) {
+ 			ret = fit_config_check_sig(fit, noffset, sig_offset,
++						   payload ? conf_noffset : -1,
+ 						   &err_msg);
+ 			if (ret) {
+ 				puts("- ");
+@@ -487,15 +651,16 @@ static int fit_config_verify_sig(const void *fit, int conf_noffset,
+ 		return 0;
+ 
+ error:
+-	printf(" error!\n%s for '%s' hash node in '%s' config node\n",
+-	       err_msg, fit_get_name(fit, noffset, NULL),
++	printf(" error!\n%s for required signature in '%s' config node\n",
++	       err_msg,
+ 	       fit_get_name(fit, conf_noffset, NULL));
+ 	return -1;
+ }
+ 
+-int fit_config_verify_required_sigs(const void *fit, int conf_noffset,
+-		const void *sig_blob)
++static int fit_config_verify_keys(const void *fit, int conf_noffset,
++				  const void *sig_blob, bool payload)
+ {
++	bool found = false;
+ 	int noffset;
+ 	int sig_node;
+ 
+@@ -514,21 +679,53 @@ int fit_config_verify_required_sigs(const void *fit, int conf_noffset,
+ 		if (!required || strcmp(required, "conf"))
+ 			continue;
+ 		ret = fit_config_verify_sig(fit, conf_noffset, sig_blob,
+-					    noffset);
++					    noffset, payload);
+ 		if (ret) {
+ 			printf("Failed to verify required signature '%s'\n",
+ 			       fit_get_name(sig_blob, noffset, NULL));
+ 			return ret;
+ 		}
++		found = true;
+ 	}
+ 
++	if (payload && !found) {
++		puts("No required configuration key\n");
++		return -EACCES;
++	}
+ 	return 0;
+ }
+ 
++#if FIT_PAYLOAD_POLICY
++int fit_payload_verify_config(const void *fit)
++{
++	int confs = fdt_path_offset(fit, FIT_CONFS_PATH);
++	int conf, len, node;
++	const char *name;
++
++	if (confs < 0)
++		return confs;
++	name = fdt_getprop(fit, confs, FIT_DEFAULT_PROP, &len);
++	if (!name || len <= 1 || name[len - 1] ||
++	    memchr(name, '\0', len - 1) || memchr(name, '#', len - 1))
++		return -EINVAL;
++	conf = fit_conf_get_node(fit, NULL);
++	if (conf < 0)
++		return conf;
++	printf("Verifying selected payload configuration '%s' ... ", name);
++	if (fit_config_verify_keys(fit, conf, gd_fdt_blob(), true))
++		return -EACCES;
++	node = fit_conf_get_prop_node(fit, conf, FIT_MULTI_PROP);
++	if (!fit_image_check_type(fit, node, IH_TYPE_MULTI) ||
++	    !fit_image_check_comp(fit, node, IH_COMP_NONE))
++		return -EINVAL;
++	puts("OK\n");
++	return conf;
++}
++#endif
++
+ int fit_config_verify(const void *fit, int conf_noffset)
+ {
+-	return fit_config_verify_required_sigs(fit, conf_noffset,
+-					       gd_fdt_blob());
++	return fit_config_verify_keys(fit, conf_noffset, gd_fdt_blob(), false);
+ }
+ 
+ #ifndef USE_HOSTCC
+diff --git a/drivers/video/drm/rockchip_display.c b/drivers/video/drm/rockchip_display.c
+index c404a09c3b4bb9b4eb902d191e798da076b7bbd0..13c59d97d74e5bad0e949bc88c529d7a45ca47dc 100644
+--- a/drivers/video/drm/rockchip_display.c
++++ b/drivers/video/drm/rockchip_display.c
+@@ -1752,6 +1752,9 @@ int rockchip_show_bmp_by_address(const char *bmp, uintptr_t addr)
+ 	struct display_state *s;
+ 	int ret = 0;
+ 
++	if (IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP))
++		return -EACCES;
++
+ 	list_for_each_entry(s, &rockchip_display_list, head) {
+ 		s->logo.mode = s->charge_logo_mode;
+ 		if (load_bmp_logo(&s->logo, bmp, addr))
+@@ -2832,8 +2835,9 @@ static int do_rockchip_show_bmp(cmd_tbl_t *cmdtp, int flag, int argc,
+ 
+ 	if (argc == 2)
+ 		rockchip_show_bmp(argv[1]);
+-	else
+-		rockchip_show_bmp_by_address(argv[1], simple_strtoul(argv[2], NULL, 16));
++	else if (rockchip_show_bmp_by_address(argv[1], simple_strtoul(argv[2], NULL, 16)) &&
++		 IS_ENABLED(CONFIG_ROCKCHIP_FIT_NO_OTP))
++		return CMD_RET_FAILURE;
+ 
+ 	return 0;
+ }
+diff --git a/include/image.h b/include/image.h
+index 5e8b82c9f26f25d37a25abeb3b467634cb543f87..2a504a8c7e1cc67cef473cb11304a16f905da542 100644
+--- a/include/image.h
++++ b/include/image.h
+@@ -1032,6 +1032,15 @@ int fit_image_get_data(const void *fit, int noffset,
+ int fit_image_get_data_offset(const void *fit, int noffset, int *data_offset);
+ int fit_image_get_data_position(const void *fit, int noffset,
+ 				int *data_position);
++#if defined(USE_HOSTCC) || defined(CONFIG_ROCKCHIP_FIT_NO_OTP)
++#define FIT_PAYLOAD_MAX_HEADER	4096
++int fit_payload_check_header(const void *fit, size_t available);
++int fit_payload_verify_config(const void *fit);
++int fit_payload_range(const void *fit, int node, ulong limit,
++		      ulong *offset, ulong *size);
++int fit_payload_verify_data(const void *fit, int node, const void *data,
++			    size_t size);
++#endif
+ int fit_image_get_data_size(const void *fit, int noffset, int *data_size);
+ int fit_image_get_rollback_index(const void *fit, int noffset, uint32_t *index);
+ 
+@@ -1165,6 +1174,7 @@ struct image_sign_info {
+ 	struct crypto_algo *crypto;	/* Crypto algorithm information */
+ 	const void *fdt_blob;		/* FDT containing public keys */
+ 	int required_keynode;		/* Node offset of key to use: -1=any */
++	bool require_exact_key;		/* Do not fall back to other trusted keys */
+ 	const char *require_keys;	/* Value for 'required' property */
+ 	const char *engine_id;		/* Engine to use for signing */
+ };
+diff --git a/lib/rsa/rsa-verify.c b/lib/rsa/rsa-verify.c
+index 0c61579c0a31f54fe3e642d94bfa93b95cdcebcf..d94d0e089eb3dab1512f9dc12d7513144eb240b2 100644
+--- a/lib/rsa/rsa-verify.c
++++ b/lib/rsa/rsa-verify.c
+@@ -578,7 +578,7 @@ int rsa_verify(struct image_sign_info *info,
+ 	if (info->required_keynode != -1) {
+ 		ret = rsa_verify_with_keynode(info, hash, sig, sig_len,
+ 			info->required_keynode);
+-		if (!ret)
++		if (!ret || info->require_exact_key)
+ 			return ret;
+ 	}
+ 
+diff --git a/scripts/fit-core.sh b/scripts/fit-core.sh
+index 12e7ecbfe85be938cc190ed4bcff118fc42d5bb0..623b7c837eb3bc9c3dd3cd9b29b487a7a01f6518 100644
+--- a/scripts/fit-core.sh
++++ b/scripts/fit-core.sh
+@@ -254,10 +254,36 @@ function fit_process_args()
+ 	done
+ }
+ 
++function fit_check_no_otp()
++{
++	if [ -z "${RK_SECURITY_NO_OTP}" ] &&
++		! grep -qx 'CONFIG_ROCKCHIP_FIT_NO_OTP=y' .config; then
++		return 0
++	fi
++
++	if [ "${ARG_SIGN}" != "y" ] ||
++		[ -n "${ARG_BURN_KEY_HASH}${ARG_NO_CHECK}${ARG_BOOT_IMG_DIR}${ARG_ROLLBACK_IDX_UBOOT}${ARG_ROLLBACK_IDX_BOOT}${ARG_ROLLBACK_IDX_RECOVERY}" ] ||
++		! grep -qx 'CONFIG_ROCKCHIP_FIT_NO_OTP=y' .config ||
++		! grep -qx 'CONFIG_SPL_FIT_SIGNATURE=y' .config ||
++		grep -Eq '^CONFIG_(SPL_)?ROCKCHIP_SECURE_OTP=[ym]|^CONFIG_SPL_(OTP_|REVOKE_PUB_KEY|FIT_ROLLBACK_PROTECT)[^=]*=[ym]' .config; then
++		echo "ERROR: Non-provisioning FIT configuration rejected" >&2
++		exit 1
++	fi
++
++	if [ -n "${ARG_INI_LOADER}${ARG_INI_TRUST}" ] &&
++		{ [ "${ARG_SPL_NEW}" != "y" ] ||
++		  ! grep -qx 'sign_flag=' ../rkbin/tools/setting.ini ||
++		  grep -Eq '^sign_flag=.+$' ../rkbin/tools/setting.ini; }; then
++		echo "ERROR: Non-provisioning FIT requires a newly built SPL and an empty loader sign flag" >&2
++		exit 1
++	fi
++}
++
+ function fit_raw_compile()
+ {
+ 	# Verified-boot: should rebuild code but don't need to repack images.
+-	if [ "${ARG_SIGN}" == "y" ]; then
++	if [ "${ARG_SIGN}" == "y" ] &&
++		{ [ -n "${ARG_INI_TRUST}" ] || ! grep -qx 'CONFIG_ROCKCHIP_FIT_NO_OTP=y' .config; }; then
+ 		./make.sh --raw-compile ${ARG_FIT_FWVER}
+ 	fi
+ 	rm ${FIT_DIR} -rf && mkdir -p ${FIT_DIR} && mkdir -p ${SIG_CFG_DIR}
+@@ -396,6 +422,28 @@ function fit_gen_uboot_itb()
+ 	mv ${ITS_UBOOT} ${FIT_DIR}
+ }
+ 
++function fit_sign_payload_with_existing_key()
++{
++	local its="$1" itb="$2" sig="$3" version="$4"
++	local conf dtb offset size verifier="${FIT_DIR}/payload-verifier.dtb"
++
++	# Use the key actually shipped in uboot.img, not a loose DTB that might
++	# differ. Never rewrite the verifier DTB while signing a payload.
++	conf=$(fdtget -t s "${IMG_UBOOT}" /configurations default) || return 1
++	dtb=$(fdtget -t s "${IMG_UBOOT}" "/configurations/$conf" fdt) || return 1
++	offset=$(fdtget -t u "${IMG_UBOOT}" "/images/$dtb" data-position) || return 1
++	size=$(fdtget -t u "${IMG_UBOOT}" "/images/$dtb" data-size) || return 1
++	dd if="${IMG_UBOOT}" of="$verifier" bs=64K iflag=skip_bytes,count_bytes \
++		skip="$offset" count="$size" status=none
++	if [ "$(fdtget -t s "$verifier" "${SIGNATURE_KEY_NODE}" required)" != conf ]; then
++		echo "ERROR: U-Boot is missing a required FIT configuration key" >&2
++		return 1
++	fi
++	"${MKIMAGE}" -f "$its" -k "${KEY_DIR}" -E -p "${OFFS_DATA}" -r "$itb" -v "$version"
++	mv "${SIG_BIN}" "$sig"
++	"${CHECK_SIGN}" -R -f "$itb" -k "$verifier"
++}
++
+ function fit_gen_boot_itb()
+ {
+ 	if [ ! -z ${ARG_BOOT_IMG} ]; then
+@@ -447,6 +495,12 @@ function fit_gen_boot_itb()
+ 			sed -i "s/rollback-index = ${VERSION}/rollback-index = <${ARG_ROLLBACK_IDX_BOOT}>;/g" ${ITS_BOOT}
+ 		fi
+ 
++		if grep -qx 'CONFIG_ROCKCHIP_FIT_NO_OTP=y' .config; then
++			fit_sign_payload_with_existing_key "${ITS_BOOT}" "${ITB_BOOT}" "${SIG_BOOT}" "${ARG_VER_BOOT}"
++			mv "${ITS_BOOT}" "${FIT_DIR}"
++			return
++		fi
++
+ 		${MKIMAGE} -f ${ITS_BOOT} -k ${KEY_DIR} -K ${UBOOT_DTB} -E -p ${OFFS_DATA} -r ${ITB_BOOT} -v ${ARG_VER_BOOT}
+ 		mv ${SIG_BIN} ${SIG_BOOT}
+ 
+@@ -531,6 +585,12 @@ function fit_gen_recovery_itb()
+ 			sed -i "s/rollback-index = ${VERSION}/rollback-index = <${ARG_ROLLBACK_IDX_RECOVERY}>;/g" ${ITS_RECOVERY}
+ 		fi
+ 
++		if grep -qx 'CONFIG_ROCKCHIP_FIT_NO_OTP=y' .config; then
++			fit_sign_payload_with_existing_key "${ITS_RECOVERY}" "${ITB_RECOVERY}" "${SIG_RECOVERY}" "${ARG_VER_RECOVERY}"
++			mv "${ITS_RECOVERY}" "${FIT_DIR}"
++			return
++		fi
++
+ 		${MKIMAGE} -f ${ITS_RECOVERY} -k ${KEY_DIR} -K ${UBOOT_DTB} -E -p ${OFFS_DATA} -r ${ITB_RECOVERY} -v ${ARG_VER_RECOVERY}
+ 		mv ${SIG_BIN} ${SIG_RECOVERY}
+ 
+@@ -621,8 +681,15 @@ function fit_gen_recovery_img()
+ }
+ 
+ function fit_gen_loader()
+-{
++(
+ 	if [ "${ARG_SIGN}" == "y" ]; then
++		if grep -qx 'CONFIG_ROCKCHIP_FIT_NO_OTP=y' .config; then
++			# The vendor tool writes settings next to its executable.
++			sign_dir=$(mktemp -d)
++			trap 'rm -rf -- "$sign_dir"' EXIT
++			cp -- "${RK_SIGN_TOOL}" ../rkbin/tools/setting.ini "$sign_dir/"
++			RK_SIGN_TOOL="$sign_dir/rk_sign_tool"
++		fi
+ 		${RK_SIGN_TOOL} cc --chip ${ARG_CHIP: 2: 6}
+ 		if grep -q '^CONFIG_SPL_REVOKE_PUB_KEY=y' .config ; then
+ 			${RK_SIGN_TOOL} lk --key ${LEGACY_RSA_PRI_KEY} --pubkey ${LEGACY_RSA_PUB_KEY}
+@@ -640,7 +707,7 @@ function fit_gen_loader()
+ 			${RK_SIGN_TOOL} sb --idb *idblock*.img
+ 		fi
+ 	fi
+-}
++)
+ 
+ function fit_msg_uboot()
+ {
+diff --git a/scripts/fit.sh b/scripts/fit.sh
+index f809f51a656cdff117b92fcdd0bf95996d5ce6a8..231e19a0a97588b68f7189762e57b73a23fa9164 100755
+--- a/scripts/fit.sh
++++ b/scripts/fit.sh
+@@ -12,6 +12,7 @@ fit_process_args $*
+ if [ ! -z "${ARG_VALIDATE}" ]; then
+ 	validate_arg ${ARG_VALIDATE}
+ else
++	fit_check_no_otp
+ 	fit_raw_compile
+ 	if [ ! -z "${ARG_RECOVERY_IMG}" ]; then
+ 		fit_gen_recovery_itb
+diff --git a/tools/fit_check_sign.c b/tools/fit_check_sign.c
+index 06d3f08b3edb9e2992c4b2ff49912b00243bb5a5..3a71ad265b14cacf5e2cd36529bab4b093279f91 100644
+--- a/tools/fit_check_sign.c
++++ b/tools/fit_check_sign.c
+@@ -26,9 +26,11 @@
+ 
+ void usage(char *cmdname)
+ {
+-	fprintf(stderr, "Usage: %s -f fit file -k key file\n"
++	fprintf(stderr, "Usage: %s [-s | -R] -f fit file -k key file\n"
+ 			 "          -f ==> set fit file which should be checked'\n"
+-			 "          -k ==> set key file which contains the key'\n",
++			 "          -k ==> set key file which contains the key'\n"
++			 "          -s ==> check the SPL FIT\n"
++			 "          -R ==> require the Rockchip signed payload policy\n",
+ 		cmdname);
+ 	exit(EXIT_FAILURE);
+ }
+@@ -47,10 +49,11 @@ int main(int argc, char **argv)
+ 	void *key_blob;
+ 	int c;
+ 	int is_spl = 0;
++	bool payload = false;
+ 
+ 	strncpy(cmdname, *argv, sizeof(cmdname) - 1);
+ 	cmdname[sizeof(cmdname) - 1] = '\0';
+-	while ((c = getopt(argc, argv, "f:k:s")) != -1)
++	while ((c = getopt(argc, argv, "f:k:sR")) != -1)
+ 		switch (c) {
+ 		case 'f':
+ 			fdtfile = optarg;
+@@ -61,10 +64,16 @@ int main(int argc, char **argv)
+ 		case 's':
+ 			is_spl = 1;
+ 			break;
++		case 'R':
++			payload = true;
++			break;
+ 		default:
+ 			usage(cmdname);
+ 			break;
+-	}
++		}
++
++	if (is_spl && payload)
++		usage(*argv);
+ 
+ 	if (!fdtfile) {
+ 		fprintf(stderr, "%s: Missing fdt file\n", *argv);
+@@ -83,7 +92,35 @@ int main(int argc, char **argv)
+ 		return EXIT_FAILURE;
+ 
+ 	image_set_host_blob(key_blob);
++	if (payload) {
++		static const char *const props[] = {
++			FIT_KERNEL_PROP, FIT_FDT_PROP, FIT_RAMDISK_PROP, FIT_MULTI_PROP,
++		};
++		ulong offset, size;
++		int conf, i, node;
++
++		ret = fit_payload_check_header(fit_blob, fsbuf.st_size);
++		if (ret)
++			goto result;
++		conf = fit_payload_verify_config(fit_blob);
++		if (conf < 0) {
++			ret = conf;
++			goto result;
++		}
++		for (i = 0; i < ARRAY_SIZE(props); i++) {
++			node = fit_conf_get_prop_node(fit_blob, conf, props[i]);
++			ret = fit_payload_range(fit_blob, node, fsbuf.st_size, &offset, &size);
++			if (ret)
++				goto result;
++			ret = fit_payload_verify_data(fit_blob, node,
++						      (char *)fit_blob + offset, size);
++			if (ret)
++				goto result;
++		}
++		puts("\nVerified all selected payload hashes");
++	}
+ 	ret = fit_check_sign(fit_blob, key_blob, is_spl);
++result:
+ 	if (!ret) {
+ 		ret = EXIT_SUCCESS;
+ 		fprintf(stderr, "Signature check OK\n");

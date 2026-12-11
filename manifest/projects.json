@@ -1,0 +1,460 @@
+[
+  {
+    "path": "app/ipcweb-backend",
+    "name": "linux/app/web-new/ipcweb-backend",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "c18b783c7f1babe49acf37e2def8f8a6abb9eb1e",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "app/lvgl_demo",
+    "name": "linux/app/lvgl_demo",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "85fbc13bac843659fddbb89944726ea422e50838",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "app/rkadk",
+    "name": "linux/bsp/rkadk",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "921185ff4b1df8621bc0595a64fad82900c0badb",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "app/rkipc",
+    "name": "linux/ipc/app/rkipc",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "69679de3848c4060acd835203507067dc138ffc4",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "app/rkpartybox",
+    "name": "linux/app/rkpartybox",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "0b768509226a29a6ad523b8ce5a645b5b8015454",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "buildroot",
+    "name": "linux/buildroot",
+    "revision": "refs/tags/atk-dlrk3588-release-v1.0",
+    "commit": "06c38152e6f99366d8a4689399c3b8e76f618ed6",
+    "disposition": "overlay"
+  },
+  {
+    "path": "debian",
+    "name": "linux/debian",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "4e303e26f28ff7f8824cf6fea55aaabe5d61fce8",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "device/rockchip",
+    "name": "linux/device/rockchip",
+    "revision": "refs/tags/atk-dlrk3588-release-v1.0",
+    "commit": "2d23b1f0048c62a9000dc16b1020df0aa00ed862",
+    "disposition": "patch+derived",
+    "patch": "patches/device-rockchip.patch"
+  },
+  {
+    "path": "docs",
+    "name": "linux/bsp/docs",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "cf83f2456b12f9f75b2e6fe9be235fe01f6ac131",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/alsa-config",
+    "name": "linux/external/alsa-config",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "d2313a2590f00b5b54d8ffdc53f8268712440595",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/avs",
+    "name": "linux/ipc/media/avs",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "2640718d94af0f66521822f58c6ceeee0bdcf083",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/camera_engine_rkaiq",
+    "name": "linux/external/camera_engine_rkaiq",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "8c12181e00b30b7398045245d7c2c2c9e60d30ec",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/chromium",
+    "name": "linux/external/chromium",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "3d93d3c40c88e8dbbd4e4bfd95172f2623f0b1f2",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/common_algorithm",
+    "name": "linux/external/common_algorithm",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "c5ef3af9b77e35149709c7a9dcbae4b63c0e9499",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/dpdk",
+    "name": "linux/external/dpdk",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "85b875d078db5ed1c5b28ee8fdcfc6d2e046c741",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/drm-cursor",
+    "name": "linux/drm-cursor",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "e453224d74ca1f876c4a50676d7c8b664a569be6",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/ethercat_igh",
+    "name": "linux/external/ethercat_igh",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "87321619d6a31111613523e767a0818cd9ac9072",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/gstreamer-rockchip",
+    "name": "linux/gstreamer-rockchip",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "9d2a98db28753c16833acfebb9bb5c35a7e424a8",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/iva",
+    "name": "linux/ipc/media/iva",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "bc9d2a48cb43f12a665ae9a9a27d7b5ccdc6ef8b",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/libmali",
+    "name": "linux/libmali",
+    "revision": "refs/tags/valhall-g610-linux-6.1-stan-rkr7",
+    "commit": "5b78d612c15d92da96ae0befc36b437ea6e2c7f5",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/linux-rga",
+    "name": "linux/linux-rga",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "008414433786431d9619e49d1a67169b99974cfd",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/minilogger",
+    "name": "linux/external/minilogger",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "3f5caa62dad252eb3819b0f2663811c5a1f2c4d1",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/mpp",
+    "name": "rk/mpp",
+    "revision": "refs/tags/linux-6.1-stan-rkr7.1",
+    "commit": "18cf2ca2bad7a94d743c7824034252bcfc5fab23",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/recovery",
+    "name": "linux/recovery",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "6cba152180361a631a7eed8b87ae99b5501756bb",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rk_pcba_test",
+    "name": "linux/external/rk_pcba_test",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "a414174b6ae6e435a4265a144f4f97abec603152",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rkfsmk",
+    "name": "linux/rkfsmk",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "c6d4b0ff32aa44e7579c51efcaa18ab3f82fb713",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rknn-llm",
+    "name": "rk/rknn-llm",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "7197669b0bda8a7d3d568fe779aa7d8c8dea510c",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rknn-toolkit2",
+    "name": "rk/rknn-toolkit2",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "fcaac0d60a1f2138e67edd265de7ccc017db7439",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rknpu2",
+    "name": "rk/rknpu2",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "ec16f75e07dad784a88ab2cee3ffcbdc602367f9",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rktoolkit",
+    "name": "linux/external/rktoolkit",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "7cdcacd209a1715c3025ee7409abb1ee4cf9433e",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rkupdate",
+    "name": "linux/external/rkupdate",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "bedfa5ade3f9c0cf86a71162ee97d09e4b6cbb12",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rkwifibt",
+    "name": "linux/external/rkwifibt",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "ca35cc05bc939f1d9772c78ae0dbc86c70d0a5c5",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rkwifibt-app",
+    "name": "linux/external/rkwifibt-app",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "9ed23e88e510c3dbf5042eae07b38f02c646312e",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rockchip-test",
+    "name": "linux/rockchip-test",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "b6b4090af515b3390795b08c9f7c8a418e6e222d",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rockit",
+    "name": "linux/rockit",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "e4ae534e8635e81fdb61d39575e0c41a020d1e78",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/rockit_uvc",
+    "name": "linux/external/rockit_uvc",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "36d39c1a3a721b9aa9e0e460c2638be6509a3b25",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/samples",
+    "name": "linux/ipc/media/samples-ng",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "37274e6a9bb46cda604999285c9c6f32bf1ca6df",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/security/bin",
+    "name": "linux/security/bin",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "08537b78627ac305ab5bf615a23bc313c42ab22f",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/security/librkcrypto",
+    "name": "rk/librkcrypto",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "8a853b0681403deb1e9dc8849a97b85741b24e80",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/security/rk_tee_user",
+    "name": "android/rk/platform/system/rk_tee_user",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "25573f8ae6beaf77c32a291d80d259a445415bbf",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/uac_app",
+    "name": "linux/external/uac_app",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "ad9e896e82d1880f29efaea4a0055f289d3364f9",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/uvc_app",
+    "name": "linux/external/uvc_app",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "5322486499e841bcbdc9ab9257d190d21fdbb042",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "external/xserver",
+    "name": "linux/xserver",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "cd44b66b6483c713f8741ae8c37b578bdf8efe2e",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "hal",
+    "name": "rk/mcu/hal_git",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "87d68e84d57381412e93160bff833ee00d7ca5fc",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "hal/applications",
+    "name": "rk/mcu/hal/applications",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "50adc0dc09963efb572b1106eb11a917be79ac3a",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "hal/board",
+    "name": "rk/mcu/hal/board",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "4d11658bc83e81649f3acb66e5a9308ec007eebd",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "hal/middleware",
+    "name": "rk/mcu/hal/middleware",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "e6402caeaaf55ce7b821f1e85b86c4448462df4b",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "hal/test",
+    "name": "rk/mcu/hal/test",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "c70175e1d815b8821bb9819fe09702b964d41d87",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "kernel-6.1",
+    "name": "rk/kernel-stable",
+    "revision": "refs/tags/atk-dlrk3588-release-v1.0",
+    "commit": "5d3b9f29f044216c85b50f81a5c1769048e08e98",
+    "disposition": "patch+overlay",
+    "patch": "patches/kernel-6.1.patch"
+  },
+  {
+    "path": "prebuilts/gcc/linux-x86/aarch64/arm-gnu-toolchain-13.2.Rel1-x86_64-aarch64-none-elf",
+    "name": "rk/prebuilts/arm-gnu-toolchain-13.2.rel1-x86_64-aarch64-none-elf",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "43616bfa2d693df27383e091e8c480381ccdcf56",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu",
+    "name": "rk/prebuilts/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "df912a63fb3c571f73ee184000a76760b3bf8e1f",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "prebuilts/gcc/linux-x86/arm/gcc-arm-10.3-2021.07-x86_64-arm-none-linux-gnueabihf",
+    "name": "rk/prebuilts/gcc-arm-10.3-2021.07-x86_64-arm-none-linux-gnueabihf",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "470920a15fddb64b527dd8cebe42a5d7a1601c18",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "prebuilts/gcc/linux-x86/arm/gcc-arm-none-eabi-10-2020-q4-major-x86_64-linux",
+    "name": "rk/prebuilts/gcc-arm-none-eabi-10-2020-q4-major-x86_64-linux",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "f4dc7a8cbedf541010eec8d0d577867530ca1ac4",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "rkbin",
+    "name": "rk/rkbin",
+    "revision": "refs/tags/atk-dlrk3588-release-v1.0",
+    "commit": "c15d6d854887e25eabb9d1b628364c5b9a15cb3f",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "rtos",
+    "name": "rtos/rt-thread/rt-thread",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "c0c017587f69f7d9f409c14715ea705d7b88e4b9",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "rtos/applications/rtthread-apps",
+    "name": "rtos/rt-thread/rtthread-apps",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "5b1b34fb931cb7a0f7c28cb6bd14b27f62381919",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "tools",
+    "name": "linux/tools",
+    "revision": "refs/tags/linux-6.1-stan-rkr7",
+    "commit": "b1d7b942d4714079825646b56a0cd175c9ce2312",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "u-boot",
+    "name": "android/rk/u-boot",
+    "revision": "refs/tags/atk-dlrk3588-release-v1.0",
+    "commit": "9fb74165d7d948fc7cf52a72340586c37b50af53",
+    "disposition": "patch+overlay",
+    "patch": "patches/u-boot.patch"
+  },
+  {
+    "path": "yocto/build/conf",
+    "name": "linux/build",
+    "revision": "refs/tags/build-linux-6.1-stan-rkr7",
+    "commit": "02e94824b0c4bbdeb5713f5d39c4bb314b7e7094",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "yocto/meta-browser",
+    "name": "linux/yocto/meta-browser",
+    "revision": "refs/tags/meta-browser-linux-6.1-stan-rkr7",
+    "commit": "eb1785a107b1fa0d8cf6c53420196fd04d3f7b96",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "yocto/meta-clang",
+    "name": "linux/yocto/meta-clang",
+    "revision": "refs/tags/meta-clang-linux-6.1-stan-rkr7",
+    "commit": "5afaa479fccbbc612bb71eda6a18aea6ffc7a085",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "yocto/meta-lts-mixins",
+    "name": "linux/yocto/meta-lts-mixins",
+    "revision": "refs/tags/meta-lts-mixins-linux-6.1-stan-rkr7",
+    "commit": "5a2dabb7e31558693d1a3717c8b1fe6d9ac3a560",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "yocto/meta-openembedded",
+    "name": "linux/yocto/meta-openembedded",
+    "revision": "refs/tags/meta-openembedded-linux-6.1-stan-rkr7",
+    "commit": "4604a7d8c4fd8e9f644aae988e36dbd37b8889ca",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "yocto/meta-rockchip",
+    "name": "linux/yocto/meta-rockchip",
+    "revision": "refs/tags/meta-rockchip-linux-6.1-stan-rkr7",
+    "commit": "11dedc8d80ae0b217884ff27d46ba049e8bdfa27",
+    "disposition": "vendor-only"
+  },
+  {
+    "path": "yocto/poky",
+    "name": "linux/poky",
+    "revision": "refs/tags/poky-linux-6.1-stan-rkr7",
+    "commit": "e16ff171a659d2ff94020cbb08532bdccee0f833",
+    "disposition": "vendor-only"
+  }
+]

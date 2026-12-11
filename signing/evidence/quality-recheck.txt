@@ -1,0 +1,12 @@
+Bundle SHA256SUMS: 71bd14d94d64c40da796756dfa1f05b58cd20598d8e5499e41e237ced1c311f0
+PASS 12 inputs + 6 tools + manifest; no other files, links, PEM key blocks, signed input FITs or control keys
+PASS absent/missing/permissive/symlink/non-directory scratch all rejected
+PASS: RKFW/RKAF, both signed RKSS headers, SPL, both U-Boot slots, both four-member FITs, signed init and packaged verity rootfs
+PASS: RKFW/RKAF, both signed RKSS headers, SPL, both U-Boot slots, both four-member FITs, signed init and packaged verity rootfs
+Owner a: SPKI SHA256 c7cd4c1f58bc5690d3b3225f33df598cab5fb93e5cbacf41dfdf7293d6fdada5; RKFW SHA256 89d1651ad5c4d9564d97bf5d2af568acf29f554da33f4a6f7857566239281d07
+PASS owner signature valid, shipped FIT rejects wrong kernel load
+PASS owner signature valid, shipped FIT rejects wrong kernel entry
+PASS: RKFW/RKAF, both signed RKSS headers, SPL, both U-Boot slots, both four-member FITs, signed init and packaged verity rootfs
+PASS: RKFW/RKAF, both signed RKSS headers, SPL, both U-Boot slots, both four-member FITs, signed init and packaged verity rootfs
+Owner b: SPKI SHA256 efacca2bcc5adb4a5e4e79ded0a7d52336b833afdef06cc371f1dddfdfec9aae; RKFW SHA256 3360a03f8ac388759f9edfc1a3e21aebeb948cbaff4206cb5b165cf6eb3ed55f
+PASS: both complete owner packages, independent verification, both cross-key directions, 16 Linux and 12 U-Boot mutations, two rootfs mutations

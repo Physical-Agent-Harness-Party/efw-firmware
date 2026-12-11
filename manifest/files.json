@@ -1,0 +1,138 @@
+{
+  "device/rockchip/common/configs/Config.in.security": {
+    "sha256": "4ae17ab8ed924bbc999929816d7f46636cf302041957d54f01b93fd51be451c9",
+    "mode": "0o644"
+  },
+  "device/rockchip/common/scripts/check-security.sh": {
+    "sha256": "852c43da5a3a5ea0dcfc3cc0914b802ce834bd39cc64fce1521a007750a98d8d",
+    "mode": "0o755"
+  },
+  "device/rockchip/common/scripts/mk-all.sh": {
+    "sha256": "fd497d1c61cad2cb6d15357b6a6cdf7ce6092be2f04631e91a41c0a4e4d196c8",
+    "mode": "0o755"
+  },
+  "device/rockchip/common/scripts/mk-kernel.sh": {
+    "sha256": "e10ce2fffe793e6768e71e7a63f8f8a8e6da117a291ce0f1dcc587960e9f4951",
+    "mode": "0o755"
+  },
+  "device/rockchip/common/scripts/mk-loader.sh": {
+    "sha256": "89dd9eb500bd1e8a7d805c2ee5fb8026bd9a6098daba48a3622a8cb4f47863e9",
+    "mode": "0o755"
+  },
+  "device/rockchip/common/scripts/mk-ramboot.sh": {
+    "sha256": "446d06a0317550e3ec3751652948f47d47e214194a12e191e992e684ff9914ab",
+    "mode": "0o755"
+  },
+  "device/rockchip/common/scripts/mk-security.sh": {
+    "sha256": "23c659f029ae5c86ace4636958e7cff874c719d85798f42687aed44b0fff6dd1",
+    "mode": "0o755"
+  },
+  "kernel-6.1/scripts/mkmultidtb.py": {
+    "sha256": "7ac042761ab9ab7c787b20e3956be7da229e1e0720e21fe514af19d91b508b89",
+    "mode": "0o755"
+  },
+  "u-boot/Kconfig": {
+    "sha256": "f951fd61dc239073d445ca62c44c9c3ed1a6ab7cc16eed83423b58fa7c76d24c",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/include/asm/arch-rockchip/fit.h": {
+    "sha256": "e89909657874eeac459ae5f77c0442ca8ba1cdc1b53914239a2eee47737a4920",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/include/asm/arch-rockchip/resource_img.h": {
+    "sha256": "e91c6460d77e438d7895be3d40d05cb003247cc6288d2077f2e4f4fdb9e5a3c4",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/board.c": {
+    "sha256": "0f972b2b6ae67180dcf41702e5f5c314f32aa240aa7b8113f6b9c46df9e1ba1d",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/boot_rkimg.c": {
+    "sha256": "f0454f59f14411bdac7444015c6beb445afe692dd2280ead09910e73781882ba",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/fit.c": {
+    "sha256": "7c26858daa320ebc2e658e559417e8a1850952250b1b7e69e154b2a7b53a0322",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/fit_misc.c": {
+    "sha256": "1f13e35374e1399b4cdebf23a9449bcd7ef943148ca67ac04ca996c94d19c471",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/kernel_dtb.c": {
+    "sha256": "ac26e0aba67270685486627110e648b5ceb10e81fbefd523a0e222925275e56a",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/resource_img.c": {
+    "sha256": "8aa275a5ab687ce710a7642468fee3042dbc146c312ba8fbdff27f5c2f4a4415",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/uimage.c": {
+    "sha256": "44c00e573421869894ce2b4606942005055e585d6e92596e357c3c8ae85dd8f1",
+    "mode": "0o644"
+  },
+  "u-boot/cmd/bootfit.c": {
+    "sha256": "3783cfb32d5fe9c9ad2a44b84402bfcd579b2919cc933502ef23870c0d103706",
+    "mode": "0o644"
+  },
+  "u-boot/common/image-sig.c": {
+    "sha256": "3872de9b5fb68e98b49aeea6a94286c06c09bf672dd8ea66fbe7a31abc67e9fb",
+    "mode": "0o644"
+  },
+  "u-boot/drivers/video/drm/rockchip_display.c": {
+    "sha256": "033dabceaabf5f87cf0674c78218d15a4420cf728d3f439243ff43aca505668f",
+    "mode": "0o644"
+  },
+  "u-boot/include/image.h": {
+    "sha256": "5cc77a0ec7e0eaf77ea0ab1e4c9d4e851171870a16bc6352ba35a0dbe2978fba",
+    "mode": "0o644"
+  },
+  "u-boot/lib/rsa/rsa-verify.c": {
+    "sha256": "c36c835ef3cc46e4e5ce6e257a6cafb2f4bd408d2228604dd8f190b775838faa",
+    "mode": "0o644"
+  },
+  "u-boot/scripts/fit-core.sh": {
+    "sha256": "8b9e2a76a1faef04e03beb0859f127ef5fefb8ca125eeb215c1885a7cf4fbda4",
+    "mode": "0o644"
+  },
+  "u-boot/scripts/fit.sh": {
+    "sha256": "3fd84c7476f4468f8d5b046f94864e1599d35260ca8bbbfd79556faa787655e8",
+    "mode": "0o755"
+  },
+  "u-boot/tools/fit_check_sign.c": {
+    "sha256": "2ab38c8e0a04207526f3f38033f9c4d16f1ca097d225edf1bcd2762a5190be6d",
+    "mode": "0o644"
+  },
+  "buildroot/board/rockchip/alientek-verified-ramboot/install-init.sh": {
+    "sha256": "27823d8403d5978799ed911b96f042843e706b92d16b0c6c252b0e56b7b13472",
+    "mode": "0o755"
+  },
+  "buildroot/board/rockchip/alientek-verified-ramboot/init.in": {
+    "sha256": "dab2dda3a6ad69367a7e5eee72aeb71879c47e0c04badad007e3b612381694e0",
+    "mode": "0o644"
+  },
+  "buildroot/configs/rockchip_alientek_rk3588_verified_ramboot_defconfig": {
+    "sha256": "ddcca6fe7d312317a115601d0b4b8af4fe7795968ff0bb6b0c4ab8c39510406b",
+    "mode": "0o644"
+  },
+  "kernel-6.1/arch/arm64/configs/alientek_rk3588_verified.config": {
+    "sha256": "92bbe3e243b3f684f40cbb054a544d2b06d4cf6b1ade40e9d0c7f8f0598f4cd4",
+    "mode": "0o644"
+  },
+  "u-boot/arch/arm/mach-rockchip/resource_bounds.h": {
+    "sha256": "e30b6f60278b6bed5e43314a4f76650872113908759eccf244ce9c42f0ddcecf",
+    "mode": "0o644"
+  },
+  "u-boot/configs/alientek_rk3588_verified.config": {
+    "sha256": "e32bc0ffc0e0418f9b198aae0d2dfaef9cbca912b3d71ea061ce8528024d670c",
+    "mode": "0o644"
+  },
+  "device/rockchip/.chips/rk3588/06_atk_dlrk3588_auto2mipi_2hdmi_verified_defconfig": {
+    "sha256": "26ab66ebc85e9b02ddb00aa606ba13a021eb3646014c8a52591cf5bf5e8a175d",
+    "mode": "0o644"
+  },
+  "device/rockchip/.chips/rk3588/parameter-atk-verified.txt": {
+    "sha256": "a7f48b28480dbe0663f91ce35acf8f88ee635d283750bc422f2065326c49f3ab",
+    "mode": "0o644"
+  }
+}

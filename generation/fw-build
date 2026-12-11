@@ -1,0 +1,135 @@
+#!/usr/bin/python3 -I
+"""Build ATK RK3588 profile 01 (stock) or 06 (keyless inputs only)."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+from collect import collect
+from handoff import finish, manifest as write_manifest
+from hooks import install, bound_jobs
+from stock import digest, require, verify, PACK
+
+CONFIG = {"01": "01_atk_dlrk3588_auto2mipi_2hdmi_defconfig",
+          "06": "06_atk_dlrk3588_auto2mipi_2hdmi_verified_defconfig"}
+PINS = {
+    str(PACK/"rkImageMaker"): "b2d91c647bd04bf5dcdaf8b2a85f9326f241954b26fa17a08ec793170603cc74",
+    str(PACK/"afptool"): "89212309d000877944074c3e6bdeb47e3421b1c4b8171b1959e5a6e81bb8c46c",
+    "rkbin/tools/boot_merger": "30c5ae87038b77117fa27fb4c39d697e835492386f96f9553f57f343cee9f4dc",
+    "rkbin/tools/rk_sign_tool": "3c526a824c0bd9990b6479c7f9e8ca99039d7443265f822266fa91ea5f33da7e",
+}
+
+
+def build(profile, source, workspace, download_cache, jobs):
+    source = source.resolve(strict=True)
+    require(workspace.parent.resolve(strict=True) == workspace.absolute().parent and
+            not os.path.lexists(workspace), "workspace must be a new path without aliases")
+    workspace = workspace.absolute()
+    for path in (workspace, source):
+        require(re.fullmatch(r"[/A-Za-z0-9_.-]+", str(path)), "SDK requires simple paths")
+        require(not path.is_relative_to(HERE.parent) and path not in HERE.parents,
+                "refusing repository/original SDK")
+        for parent in path.parents:
+            require(not (parent/".repo").exists() and not (parent/".git").exists(),
+                    "workspace and prepared tree must be outside any other source tree")
+    require(not workspace.is_relative_to(source), "workspace nested in source")
+    require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0,
+            "requires non-root Linux x86-64")
+    for name in ("output", "rockdev", "buildroot/output", "u-boot/.config", "u-boot/rep",
+                 "u-boot/keys", "u-boot/legacy_keys", "rkbin/tools/privateKey.pem"):
+        require(not os.path.lexists(source/name), "not a clean preparation: " + name)
+    # Also reject top-level junk that project-level source auditing doesn't see.
+    manifest = HERE.parent / "manifest"
+    top = {p["path"].split("/")[0] for p in json.loads((manifest/"projects.json").read_text())}
+    top |= set(json.loads((manifest/"linkfiles.json").read_text()))
+    top |= {".repo", "README.md", "repo.sh", "使用说明.md"}
+    require(not ({p.name for p in source.iterdir()} - top), "unexpected top-level SDK entries")
+    workspace.mkdir(mode=0o700)
+    home = workspace/"home"
+    home.mkdir(mode=0o700)
+    tmp = workspace/"tmp"
+    tmp.mkdir(mode=0o700)
+    env = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+               HOME=str(home), TMPDIR=str(tmp), USER=pwd.getpwuid(os.getuid()).pw_name, LANG="C.UTF-8",
+               LC_ALL="C.UTF-8", SHELL="/bin/bash", TERM="dumb", PYTHONDONTWRITEBYTECODE="1")
+    os.environ.clear()
+    os.environ.update(env)
+    os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:jobs])
+    sdk = workspace/"sdk"
+    subprocess.run(["cp", "-a", "--reflink=auto", "--", source, sdk], check=True)
+    # Delegate provenance checks to preparation (no patching/syncing here).
+    subprocess.run([sys.executable, HERE.parent/"scripts/prepare.py", "verify", sdk,
+                    *(["--pristine"] if profile == "01" else [])], check=True)
+    for rel, expected in PINS.items():
+        require(digest(sdk/rel) == expected, "tool mismatch: "+rel)
+    bound_jobs(sdk, jobs)
+    if download_cache:
+        require(profile == "06", "extra downloads only apply to profile 06")
+        # Do not import a working dl tree (may contain git hooks/config). Only
+        # these four downloadable source archives are accepted by digest.
+        cache = download_cache.resolve(strict=True)
+        for row in (manifest/"working-only-downloads.sha256").read_text().splitlines():
+            h, rel = row.split("  ", 1)
+            sub = Path(rel).relative_to("buildroot/dl")
+            src, dst = cache/sub, sdk/rel
+            require(src.resolve(strict=True) == src and src.is_file() and digest(src) == h,
+                    f"bad download: {sub}")
+            require(dst.parent.resolve() == dst.parent and not os.path.lexists(dst),
+                    f"cache collision: {sub}")
+            dst.parent.mkdir(exist_ok=True)
+            shutil.copyfile(src, dst)
+            require(digest(dst) == h, f"download changed: {sub}")
+    if profile == "06":
+        install(sdk)
+    config = CONFIG[profile]
+    with (workspace/"build.log").open("xb", buffering=0) as log:
+        def vendor(*args):
+            subprocess.run([sdk/"build.sh", *args], cwd=sdk, check=True,
+                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        vendor("rk3588:"+config)
+        require((sdk/"output/defconfig").resolve() == sdk/"device/rockchip/.chips/rk3588"/config,
+                "profile selection failed")
+        lines = (sdk/"output/.config").read_text().splitlines()
+        require(("RK_SECURITY=y" in lines) == (profile == "06"), "wrong security configuration")
+        vendor("all" if profile == "01" else "efw-neutral")
+    stage = workspace/".result"
+    stage.mkdir()
+    if profile == "01":
+        image = sdk/"output/firmware/update.img"
+        with tempfile.TemporaryDirectory(dir=tmp) as check:
+            verify(sdk, image, Path(check))
+        shutil.copyfile(image, stage/"update.img")
+        write_manifest(stage)
+    else:
+        producer = stage/"producer"
+        producer.mkdir()
+        collect(sdk, producer)
+        finish(stage)
+    target = workspace/("stock-01" if profile == "01" else "profile-06")
+    stage.rename(target)
+    product = target if profile == "01" else target/"owner"
+    print(f"SHA256(SHA256SUMS)={digest(product/'SHA256SUMS')}\n{product}", flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--profile", choices=CONFIG, required=True)
+    p.add_argument("--prepared", type=Path, required=True, help="verified clean source (copied, never built in place)")
+    p.add_argument("--workspace", type=Path, required=True, help="NEW private workspace outside source/repositories")
+    p.add_argument("--download-cache", type=Path, help="06 only: read four pinned archives from this dl directory")
+    p.add_argument("--jobs", choices=range(1,5), default=2, type=int, help="concurrent compile jobs (default: 2)")
+    args = p.parse_args()
+    try:
+        build(args.profile, args.prepared, args.workspace, args.download_cache, args.jobs)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        sys.exit(f"fw-build: {exc}")

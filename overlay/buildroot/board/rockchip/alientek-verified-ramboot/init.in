@@ -1,0 +1,51 @@
+#!/bin/busybox sh
+
+# These values are replaced before this init is included in the signed FIT.
+HASH=@ROOT_HASH@
+OFFSET=@HASH_OFFSET@
+
+fail() {
+	echo "Verified boot stopped: $*" >&2
+	# Do not run an emergency shell or attempt to boot an unverified root.
+	while :; do /bin/busybox sleep 60; done
+}
+
+/bin/busybox mount -t devtmpfs devtmpfs /dev || fail "cannot mount /dev"
+exec </dev/console >/dev/console 2>&1
+/bin/busybox mount -t proc proc /proc || fail "cannot mount /proc"
+/bin/busybox mount -t sysfs sysfs /sys || fail "cannot mount /sys"
+/bin/busybox mkdir -p /mnt || fail "cannot create mount point"
+
+case "$HASH" in ''|*[!0-9a-f]*) fail "invalid root hash";; esac
+[ "${#HASH}" -eq 64 ] || fail "invalid root hash length"
+case "$OFFSET" in ''|0|*[!0-9]*) fail "invalid hash offset";; esac
+[ "$((OFFSET % 4096))" -eq 0 ] || fail "unaligned hash offset"
+
+# Find the GPT rootfs without trusting a mutable kernel command-line override.
+attempt=0
+rootdev=
+while [ "$attempt" -lt 30 ]; do
+	for entry in /sys/class/block/*; do
+		[ -r "$entry/uevent" ] || continue
+		/bin/busybox grep -qx 'PARTNAME=rootfs' "$entry/uevent" || continue
+		[ -b "/dev/${entry##*/}" ] || continue
+		[ -z "$rootdev" ] || fail "ambiguous rootfs partition"
+		rootdev="/dev/${entry##*/}"
+	done
+	[ -n "$rootdev" ] && [ -c /dev/mapper/control ] && break
+	rootdev=
+	attempt=$((attempt + 1))
+	/bin/busybox sleep 1
+done
+[ -n "$rootdev" ] || fail "rootfs partition or device mapper not found"
+
+/usr/sbin/veritysetup --hash-offset="$OFFSET" create vroot "$rootdev" "$rootdev" "$HASH" ||
+	fail "cannot activate dm-verity"
+[ -b /dev/mapper/vroot ] || fail "verity device not found"
+/bin/busybox mount -t squashfs -o ro /dev/mapper/vroot /mnt || fail "cannot mount verified root"
+[ -x /mnt/sbin/init ] || fail "verified root has no executable /sbin/init"
+for fs in proc sys dev; do
+	/bin/busybox mount --move "/$fs" "/mnt/$fs" || fail "cannot move /$fs"
+done
+exec /bin/busybox switch_root /mnt /sbin/init
+fail "cannot switch to verified root"

@@ -1,0 +1,16 @@
+{
+  "build.sh": "device/rockchip/common/scripts/build.sh",
+  "Makefile": "device/rockchip/common/Makefile",
+  "rkflash.sh": "device/rockchip/common/scripts/rkflash.sh",
+  "Copyright_Statement.md": "docs/licenses/LICENSE",
+  "docs/cn/RK3588/Rockchip_Developer_Guide_Linux_Software_CN.pdf": "../Rockchip_Developer_Guide_Linux_Software_CN.pdf",
+  "docs/en/RK3588/Rockchip_Developer_Guide_Linux_Software_EN.pdf": "../Rockchip_Developer_Guide_Linux_Software_EN.pdf",
+  "rtos/bsp/rockchip/common/drivers/rockit": "../../../../../external/rockit",
+  "rtos/bsp/rockchip/common/hal": "../../../../hal",
+  "kernel": "kernel-6.1",
+  "yocto/scripts": "poky/scripts",
+  "yocto/bitbake": "poky/bitbake",
+  "yocto/meta-poky": "poky/meta-poky",
+  "yocto/.templateconf": "poky/.templateconf",
+  "yocto/oe-init-build-env": "poky/oe-init-build-env"
+}

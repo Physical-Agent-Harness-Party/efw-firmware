@@ -1,0 +1,14 @@
+[
+  {
+    "source": "device/rockchip/.chips/rk3588/01_atk_dlrk3588_auto2mipi_2hdmi_defconfig",
+    "destination": "device/rockchip/.chips/rk3588/06_atk_dlrk3588_auto2mipi_2hdmi_verified_defconfig",
+    "patch": "patches/profile-06-0.patch",
+    "project": "device/rockchip"
+  },
+  {
+    "source": "device/rockchip/.chips/rk3588/parameter.txt",
+    "destination": "device/rockchip/.chips/rk3588/parameter-atk-verified.txt",
+    "patch": "patches/profile-06-1.patch",
+    "project": "device/rockchip"
+  }
+]

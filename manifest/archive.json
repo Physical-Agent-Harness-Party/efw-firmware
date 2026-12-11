@@ -1,0 +1,15 @@
+{
+  "filename": "atk_dlrk3588_linux6.1_release_v1.0.0_20260417.tar.gz",
+  "compression": "bzip2",
+  "bytes": 9074922431,
+  "sha256": "26b6257f7b43cc70a5c47bd732ed7950ba6b144c400995330801afa582b9307d",
+  "manifest_commit": "2c93439cabccb458c92d6f22a878659561cc3765",
+  "repo_commit": "68d69635c7bfef6ed8a5c7e29246265611471e0f",
+  "metadata_sha256": {
+    ".repo/manifest.xml": "8a8e87fa0f564eb4b6566bde5428e3f201ee0e71e948a00fadce65b0e15e4515",
+    ".repo/manifests/rk3588_linux6.1_release.xml": "355ddc0797f0d0f3ea7bbc9b5a32986dfe22ce334410bcb214acf330cd9838e2",
+    "README.md": "c71e1c87bacd655d9fe6b5fed579fca3dd73688c9d3dd33a08b561238b6c4e2e",
+    "repo.sh": "8481d552c87b962221ac1267fe8f41740d178737517917cafa3aa328e69edb3d",
+    "使用说明.md": "781b77b17ada783939ef8fadd9567ddde850f3c53ef14a5a5b331341c4be26c9"
+  }
+}

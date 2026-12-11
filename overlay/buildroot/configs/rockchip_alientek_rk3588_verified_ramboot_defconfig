@@ -1,0 +1,11 @@
+#include "chips/rk3588_aarch64.config"
+#include "base/kernel.config"
+
+BR2_INIT_NONE=y
+BR2_PACKAGE_BUSYBOX=y
+BR2_PACKAGE_BUSYBOX_CONFIG="package/busybox/busybox-minimal.config"
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="board/rockchip/common/security-ramdisk/busybox.fragment"
+BR2_PACKAGE_CRYPTSETUP=y
+BR2_ROOTFS_POST_BUILD_SCRIPT="board/rockchip/alientek-verified-ramboot/install-init.sh"
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_CPIO_GZIP=y
