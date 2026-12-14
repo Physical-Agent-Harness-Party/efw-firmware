@@ -1,5 +1,9 @@
 # ATK-DLRK3588 firmware customizations
 
+See [local container builds and remote board tests](docs/local-development.md)
+for the Linux development workflow and [SDK changes](docs/customizations.md)
+for the differences between profiles 01 and 06.
+
 This is a source delta against ATK's 2026-04-17 RK3588 Linux 6.1 SDK,
 not a mirror of the SDK. Bring your own copy of the pinned vendor archive.
 Use a separate writable Linux filesystem for build outputs. Do not run

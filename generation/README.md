@@ -29,7 +29,8 @@ Target build host: non-root Ubuntu 22.04 LTS **x86-64**, a native Linux
 filesystem with symlinks (e.g. ext4), simple paths without spaces, and a
 vendor SDK toolchain installation. Budget at least 150 GiB free per full
 profile including the private SDK copy, builds, logs and unpack checks;
-available space requirements vary. On ~11 GiB RAM use `--jobs 2`, one full
+available space requirements vary. Choose `--jobs` from 1 to 32 (default 2)
+according to available CPUs and memory. On ~11 GiB RAM use `--jobs 2`, one full
 build at a time. The wrapper bounds affinity and changes only three pinned
 job-count expressions in its copy (U-Boot, kernel, Buildroot including Qt);
 these changes do not edit firmware configuration.

@@ -10,6 +10,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y device-tree-compiler
       - run: python3 -B -m unittest discover -s tests
       - run: python3 -B -m unittest discover -s generation
       - run: python3 release/audit-history.py HEAD

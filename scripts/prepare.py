@@ -142,7 +142,9 @@ def copy_new(source, dest):
     dest.parent.mkdir(parents=True, exist_ok=True)
     with source.open("rb") as src, dest.open("xb") as out:
         shutil.copyfileobj(src, out)
-    shutil.copymode(source, dest)
+    # Git records only the executable bit. A collaborative checkout (umask
+    # 0002) must produce the same SDK modes as one created under 0022.
+    dest.chmod(0o755 if source.stat().st_mode & stat.S_IXUSR else 0o644)
 
 
 def apply(root):
@@ -166,13 +168,32 @@ def checkout(root):
                        env={**git_env(), "HOME": home, "XDG_CONFIG_HOME": home, "TMPDIR": home})
 
 
-def prepare(archive, destination, keep):
+def check_destination(destination):
     require(not os.path.lexists(destination), f"destination already exists: {destination}")
     parent = destination.absolute().parent
     require(parent.resolve(strict=True) == parent, "destination parent must not be aliased")
     for ancestor in (parent, *parent.parents):
         require(not (ancestor / ".repo").exists() and not (ancestor / ".git").exists(),
                 "destination must be outside existing source checkouts")
+
+
+def replay(pristine, destination):
+    pristine = pristine.resolve(strict=True)
+    destination = destination.absolute()
+    check_destination(destination)
+    require(not destination.is_relative_to(pristine), "destination inside pristine tree")
+    verify(pristine, pristine=True)
+    destination.mkdir(mode=0o700)
+    subprocess.run(["cp", "-a", "--reflink=auto", "--", str(pristine) + "/.", destination],
+                   check=True)
+    destination.chmod(0o700)
+    verify(destination, pristine=True)
+    apply(destination)
+    verify(destination)
+
+
+def prepare(archive, destination, keep):
+    check_destination(destination)
     pin = load("archive")
     with archive.open("rb") as f:
         initial = os.fstat(f.fileno())
@@ -209,15 +230,21 @@ if __name__ == "__main__":
     prep.add_argument("archive", type=Path)
     prep.add_argument("new_directory", type=Path)
     prep.add_argument("--keep-pristine", action="store_true")
+    again = commands.add_parser("replay", help="apply current changes to a copy of a pristine SDK")
+    again.add_argument("pristine", type=Path)
+    again.add_argument("new_directory", type=Path)
     check = commands.add_parser("verify")
     check.add_argument("sdk", type=Path)
     check.add_argument("--pristine", action="store_true")
     args = parser.parse_args()
-    if args.command == "prepare":
+    if args.command in ("prepare", "replay"):
         # Private 0700 workspace; normalize mode bits inside it for byte/mode replay.
         old_mask = os.umask(0o022)
         try:
-            prepare(args.archive, args.new_directory, args.keep_pristine)
+            if args.command == "prepare":
+                prepare(args.archive, args.new_directory, args.keep_pristine)
+            else:
+                replay(args.pristine, args.new_directory)
         finally:
             os.umask(old_mask)
     else:

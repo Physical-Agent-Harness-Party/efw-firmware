@@ -12,10 +12,10 @@ mode bits, using Python 3.9+, Git, bzip2 (optional faster `lbzip2`), and GNU cp:
 ```sh
 python3 scripts/prepare.py prepare \
   /path/to/atk_dlrk3588_linux6.1_release_v1.0.0_20260417.tar.gz \
-  /tmp/opencode/profile06-fresh --keep-pristine
+  "$TMPDIR/profile06-fresh" --keep-pristine
 python3 scripts/prepare.py verify --pristine \
-  /tmp/opencode/profile06-fresh/atk_dlrk3588_linux6.1
-python3 scripts/prepare.py verify /tmp/opencode/profile06-fresh/profile-06
+  "$TMPDIR/profile06-fresh"/atk_dlrk3588_linux6.1
+python3 scripts/prepare.py verify "$TMPDIR/profile06-fresh"/profile-06
 ```
 
 Use a **nonexistent** destination with ample free space (allow 100 GiB for

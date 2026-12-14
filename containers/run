@@ -1,0 +1,19 @@
+#!/bin/bash
+# Run as the invoking user. Only the private workspace is writable on the host.
+set -eu
+: "${TMPDIR:?set TMPDIR to the host temporary directory}"
+: "${EFW_WORK:?set EFW_WORK to a private local build directory}"
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+work=$(realpath -e -- "$EFW_WORK")
+if [[ ! -d $work || ! -O $work || $(stat -c %a "$work") != 700 ||
+      $work == "$repo" || $work == "$repo/"* || $repo == "$work/"* ]]; then
+    echo 'Use an owned, mode 0700 workspace separate from the source checkout.' >&2
+    exit 1
+fi
+mkdir -p -- "$work/tmp"
+exec docker run --rm --user "$(id -u):$(id -g)" \
+    --mount "type=bind,src=$repo,dst=/src,readonly" \
+    --mount "type=bind,src=$work,dst=/work" \
+    --env http_proxy --env https_proxy --env no_proxy --env all_proxy \
+    --env TMPDIR=/work/tmp --env PYTHONDONTWRITEBYTECODE=1 \
+    efw-rk3588:22.04 "$@"

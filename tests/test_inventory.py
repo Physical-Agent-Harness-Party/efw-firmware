@@ -1,6 +1,7 @@
 """Cheap repository-only checks for the published preparation inventory."""
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -39,8 +40,22 @@ class InventoryTest(unittest.TestCase):
                 paths.append(name)
                 with src.open("rb") as f:
                     self.assertEqual(prep.digest(f), files[name]["sha256"])
-                self.assertEqual(oct(src.stat().st_mode & 0o777), files[name]["mode"])
+                with tempfile.TemporaryDirectory() as tmp:
+                    dest = Path(tmp).resolve() / "replayed"
+                    prep.copy_new(src, dest)
+                    self.assertEqual(oct(dest.stat().st_mode & 0o777), files[name]["mode"])
         self.assertCountEqual(paths, files.keys())
+
+    def test_replay_normalizes_group_writable_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            src = root / "source"
+            src.write_bytes(b"test")
+            for mode, expected in [(0o664, 0o644), (0o775, 0o755)]:
+                src.chmod(mode)
+                dest = root / str(mode)
+                prep.copy_new(src, dest)
+                self.assertEqual(dest.stat().st_mode & 0o777, expected)
 
 
 if __name__ == "__main__":

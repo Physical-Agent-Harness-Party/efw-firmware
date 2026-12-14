@@ -22,6 +22,7 @@ from stock import digest, require, verify, PACK
 
 CONFIG = {"01": "01_atk_dlrk3588_auto2mipi_2hdmi_defconfig",
           "06": "06_atk_dlrk3588_auto2mipi_2hdmi_verified_defconfig"}
+PROXIES = ("http_proxy", "https_proxy", "no_proxy", "all_proxy")
 PINS = {
     str(PACK/"rkImageMaker"): "b2d91c647bd04bf5dcdaf8b2a85f9326f241954b26fa17a08ec793170603cc74",
     str(PACK/"afptool"): "89212309d000877944074c3e6bdeb47e3421b1c4b8171b1959e5a6e81bb8c46c",
@@ -62,6 +63,7 @@ def build(profile, source, workspace, download_cache, jobs):
     env = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                HOME=str(home), TMPDIR=str(tmp), USER=pwd.getpwuid(os.getuid()).pw_name, LANG="C.UTF-8",
                LC_ALL="C.UTF-8", SHELL="/bin/bash", TERM="dumb", PYTHONDONTWRITEBYTECODE="1")
+    env.update({name: os.environ[name] for name in PROXIES if name in os.environ})
     os.environ.clear()
     os.environ.update(env)
     os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:jobs])
@@ -121,14 +123,19 @@ def build(profile, source, workspace, download_cache, jobs):
     print(f"SHA256(SHA256SUMS)={digest(product/'SHA256SUMS')}\n{product}", flush=True)
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--profile", choices=CONFIG, required=True)
     p.add_argument("--prepared", type=Path, required=True, help="verified clean source (copied, never built in place)")
     p.add_argument("--workspace", type=Path, required=True, help="NEW private workspace outside source/repositories")
     p.add_argument("--download-cache", type=Path, help="06 only: read four pinned archives from this dl directory")
-    p.add_argument("--jobs", choices=range(1,5), default=2, type=int, help="concurrent compile jobs (default: 2)")
-    args = p.parse_args()
+    p.add_argument("--jobs", choices=range(1, 33), metavar="N", default=2, type=int,
+                   help="concurrent compile jobs, 1 to 32 (default: 2)")
+    return p.parse_args(argv)
+
+
+if __name__ == "__main__":
+    args = parse_args()
     try:
         build(args.profile, args.prepared, args.workspace, args.download_cache, args.jobs)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
