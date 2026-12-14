@@ -263,6 +263,16 @@ def verity(ramdisk, rootfs):
     run("veritysetup", f"--hash-offset={offset}", "verify", rootfs, rootfs, h[0])
 
 
+def boot_merger(bundle, work, *args):
+    # The vendor tool creates intermediates beside its executable, even
+    # with a separate working directory. Keep the input bundle read-only.
+    with tempfile.TemporaryDirectory(dir=work, prefix="merger-") as tmp:
+        tool = P(tmp) / "boot_merger"
+        shutil.copy2(bundle / "tools/boot_merger", tool)
+        require(digest(tool).hex() == PINS["tools/boot_merger"], "wrong boot_merger copy")
+        run(tool, *args, cwd=work)
+
+
 def loader(b, w, spl):
     i = b/"inputs"
     ini = (i/"MINIALL.ini").read_text()
@@ -275,7 +285,7 @@ def loader(b, w, spl):
     for name in ("ddr.bin","usbplug.bin","setting.ini"):
         shutil.copyfile(i/name, w/name)
     (w/"spl.bin").write_bytes(spl)
-    run(b/"tools/boot_merger", "MINIALL.ini", cwd=w)
+    boot_merger(b, w, "MINIALL.ini")
     tool = w/"rk_sign_tool"
     shutil.copy2(b/"tools/rk_sign_tool", tool)
     run(tool, "cc", "--chip", "3588", cwd=w)
@@ -422,7 +432,7 @@ def loader_parts(file, i, w, n):
     require(data[-4:]==crc.to_bytes(4,"little"),"bad loader CRC")
     dec=w/"decoded-loader"
     dec.mkdir()
-    run(i.parent/"tools/boot_merger","unpack","-i",file,"-o",str(dec)+"/",cwd=w)
+    boot_merger(i.parent, w, "unpack", "-i", file, "-o", str(dec)+"/")
     require({p.name for p in dec.iterdir()}=={k+".bin" for k in members},"wrong decoded members")
     for name in members:
         decoded=(dec/(name+".bin")).read_bytes()

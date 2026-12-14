@@ -137,3 +137,51 @@ profile="$EFW_WORK/build06/profile-06"
 offset=$(sed -n 's/^hash_offset=//p' "$profile/producer/verity/security.info")
 head -c "$offset" "$profile/owner/inputs/rootfs.img" | sha256sum
 ```
+
+## Profile 06 board test on 2026-12-14
+
+The source came from the migrated 65-project snapshot with all 34
+customizations verified. The non-root Ubuntu 22.04 container ran
+`generation/fw-build --profile 06 --prepared /work/sdk --workspace /work/build06 --jobs 24 --download-cache /work/extra/buildroot/dl`.
+The SDK selected `06_atk_dlrk3588_auto2mipi_2hdmi_verified_defconfig`.
+
+This was an incremental build. The vendor filesystem check rejected a
+separate experiment with the whole SDK on tmpfs. To speed up the original
+ext4 build, the replacement container mounted tmpfs only at
+`/work/build06/sdk/buildroot/output` (96 GiB limit) and
+`/work/build06/tmp` (4 GiB limit), retaining the SDK and logs on disk.
+These mounts were applied **after** the wrapper prepared its private copy.
+They are optional. Do not pre-create the wrapper's build destination.
+The camera package needed `xxd`, now installed by the Dockerfile.
+After checking the source, profile, tools and cache, the build resumed with
+`./build.sh efw-neutral` from the disposable SDK and used the generator's
+`collect` and `finish` functions to persist the bundle before teardown.
+The normal wrapper runs those same stages automatically. A clean, uninterrupted
+build of the final Dockerfile was not tested end to end.
+
+An offline container signed with a disposable lab identity held in memory.
+Both the signing check and a separate verification passed using the read-only
+bundle. These SHA-256 values identify this run. Fresh builds and disposable
+keys produce different values.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Owner bundle SHA256SUMS | `58f7cd1635cc1eee09d9c2b1ca58293e0c16163195e08b27b55c514199ed7e93` |
+| update.img on Linux and Windows | `6c643b4cd0443c6a2624e687618d3c914456c65a3accda0405c666431d6474e3` |
+| Mapped root, 654483456 bytes | `0ee99ee7d3aad0729dabbdb3e8d7fcbadf14f91a66eab3280557668edc0be8d5` |
+
+The optional updater `--verify` attempt stopped at backup GPT sector
+244277215 after the loader write. The documented `rkdevtool-cli uf update.img`
+completed with 768620032 bytes written and an automatic reboot. It reported
+`verified: false`. Independent readback checked both GPT header and table
+CRCs and matching partition entries. SHA-256 over the exact packaged
+lengths of U-Boot, boot, recovery and rootfs matched the installed bytes.
+UART showed FIT signature checks and dm-verity activation. Linux 6.1.141
+mounted `/dev/mapper/vroot` read-only as SquashFS on two boots. The recovery
+payload was checked by readback only.
+
+**ADB workaround.** Both boots reached the UART shell before ADB connected.
+The USB gadget service logged a busy controller. At the **board UART shell**,
+run `/etc/init.d/S50usb-gadget.sh restart` once if this occurs. Then verify
+the board serial with `adb devices` on Windows. This restored access on
+both boots. Automatic USB gadget startup remains unresolved.
