@@ -4,80 +4,122 @@ Keep the SDK on the Linux builder. The Windows workstation only needs SSH,
 ADB, rkdevtool-cli, the USB-connected board and WSL UART forwarding. No
 Windows checkout is needed for routine builds.
 
-## Start a private workspace
+## Persistent project layout
 
-Run from the source checkout on x86-64 Linux with Docker. Use a native
-filesystem with executable files and symlinks. Allow at least 100 GiB for
-preparation plus 150 GiB for a build. Keep the workspace path for later
-sessions. Temporary storage may be reclaimed by the host.
+Run commands from the Git checkout on x86-64 Linux. Use an ext4 filesystem
+with working symlinks and executable permissions. Budget 100 GiB for
+preparation and 150 GiB for a full build. These local directories are ignored
+by Git. Back up important work independently.
+
+| Host path | Build container | Purpose |
+| --- | --- | --- |
+| `sdk/pristine/` | `/work/sdk/pristine` | Unmodified vendor checkout, read-only |
+| `sdk/development/` | `/work/sdk/development` | Editable SDK with reusable build outputs |
+| `cache/buildroot/` | `/work/cache/buildroot` | Four extra pinned downloads, read-only |
+| `output/` | `/work/output` | Build workspaces, bundles and local images |
+| `logs/` | `/work/logs` | Build and hardware test records |
+| Private directory under `$TMPDIR` | `/work/tmp` | Temporary scratch removed on exit |
+
+The migrated SDK was reconstructed offline from the WSL vendor metadata
+and download cache. It passed the pristine and customized inventory checks.
+Only preparation from the release archive checks the compressed archive.
+The lab bundle is in `output/profile-06/owner/`. The tested `update.img`
+and its public certificate `lab.crt` are alongside it. Keep private signing
+keys on a separate signing host. The builder can access all of `output/`.
+
+## Set up a fresh clone
+
+Skip the archive and download steps if the directories already exist.
+Use an existing host `TMPDIR`. The runner forwards the four lowercase proxy
+variables. Vendor logs can contain environment snapshots, so keep the
+workspace private.
 
 ```sh
-export EFW_WORK="$(mktemp -d "${TMPDIR:?}/efw.XXXXXXXX")"
-printf 'Workspace %s\n' "$EFW_WORK"
+unset EFW_WORK
+mkdir -p -m 700 sdk cache output logs
 docker build --build-arg BUILD_UID="$(id -u)" --build-arg BUILD_GID="$(id -g)" \
     --build-arg http_proxy --build-arg https_proxy --build-arg no_proxy --build-arg all_proxy \
     -t efw-rk3588:22.04 - < containers/Dockerfile
 containers/run python3 -B -m unittest discover -s tests
 containers/run python3 -B -m unittest discover -s generation
-containers/run python3 release/audit-history.py HEAD
 ```
 
-The container runs as your UID and GID. It sees this checkout read-only at
-`/src`, the private workspace at `/work`, and temporary files under
-`/work/tmp`. Keep keys and unrelated files outside both mounts. Build the
-image again if the user IDs or Dockerfile change. Docker and the build wrapper
-inherit the four lowercase proxy variables by name. The vendor scripts
-record environment snapshots. Keep the entire workspace private.
-
-## Rebuild from the pinned vendor release
-
-Place the [original archive](preparation.md) in `$EFW_WORK`. For profile 06,
-run the following inside the container through the wrapper.
+For an initial checkout, set `ARCHIVE` to the [pinned vendor release](preparation.md).
+Run the following only with new destinations.
 
 ```sh
-containers/run python3 scripts/prepare.py prepare \
-    /work/atk_dlrk3588_linux6.1_release_v1.0.0_20260417.tar.gz \
-    /work/prepared --keep-pristine
-containers/run bash release/fetch-verified-downloads.sh /work/cache
-containers/run generation/fw-build --profile 06 --jobs 4 \
-    --prepared /work/prepared/profile-06 --workspace /work/build06 \
-    --download-cache /work/cache
+python3 scripts/prepare.py prepare "${ARCHIVE:?}" sdk/initial --keep-pristine &&
+    mv -T sdk/initial/atk_dlrk3588_linux6.1 sdk/pristine &&
+    mv -T sdk/initial/profile-06 sdk/development
+bash release/fetch-verified-downloads.sh cache/buildroot
 ```
 
-Use new preparation and build destinations for each run. The
-[build wrapper](../generation/README.md) calls the SDK's `build.sh` in a
-disposable copy. Use the [owner verification procedure](../signing/README.md)
-on a separate trusted signing environment. Only a verified `update.img`
-is suitable for the following test. Never flash the unsigned 06 bundle.
+The older external workspace mode is available by setting `EFW_WORK` to
+a separate owned mode-0700 directory. That mounts it as `/work` instead of
+using the project directories. Leave it unset for the commands below.
 
-## Replay edits without a Windows checkout
+## Edit, build and test
 
-Keep the pristine tree from the initial preparation. After editing patches,
-overlays or manifests, run the following with an unused output path.
+Edit source in `sdk/development`. Keep vendor Git revisions and indexes
+unchanged. This example builds in place and saves the log and unsigned
+bundle in a **new** result directory. Change `dev-01` on the next run.
+The SDK and its intermediate outputs stay in the same place across runs.
 
 ```sh
-containers/run python3 scripts/prepare.py replay \
-    /work/prepared/atk_dlrk3588_linux6.1 /work/next-06
+containers/run generation/fw-build --profile 06 --development --jobs 4 \
+    --prepared /work/sdk/development --workspace /work/output/dev-01 \
+    --download-cache /work/cache/buildroot
 ```
 
-Pass `/work/next-06` as the next build’s `--prepared` input. The migration
-workspace uses `/work/pristine` for the clean input and `/work/extra/buildroot/dl`
-for the four extra downloads. Its pristine checkout was reconstructed offline
-from the original WSL project metadata and vendor cache. Both inputs pass
-the same inventory checks. Only the archive preparation command verifies
-the original compressed archive itself. Use only trusted SDK snapshots.
+Append `--configure-only` to run just `build.sh` configuration. A repeated
+configuration reuses the compiled Kconfig tools. Each component controls
+its own rebuilds. The verified profile still runs `make distclean` for
+U-Boot. Buildroot may need a package rebuild after local edits. Use a
+clean release build for reproducibility.
 
-## Keep Git history source-only
+Only this development invocation mounts `sdk/development` writable.
+The runner copies two small script directories and two scheduler files
+into temporary storage and mounts them over the originals in the container.
+Job limits and keyless build hooks live there for one invocation. The SDK
+itself is never copied in this mode. Changes to pinned scripts or tools
+may require review and updated hashes before building. Keep signing keys
+outside all mounted directories.
 
-Edit the overlays or patches and update the corresponding SHA-256 and
-modes in `manifest/files.json`. Reconstruct and verify a fresh tree. Review
-`git diff --cached` before committing. Check the complete history after
-committing with `containers/run python3 release/audit-history.py HEAD`.
-Keep SDK data, downloads, keys, images and local workstation settings out of
-Git. Check `git remote -v` and use `git push --dry-run origin main:main`
-to check the proposed update. Only publish after explicit authorization.
-For an empty origin the first authorized push is `git push -u origin main`.
-On later pulls use `git pull --ff-only` and resolve any divergence deliberately.
+Development builds trust your edited checkout and skip the clean source
+and full download inventory checks. They still check tool hashes and any
+four extra downloads supplied above. Export source edits separately after
+testing. The wrapper does not publish changes to Git.
+
+Send the owner bundle to the [independent signer](../signing/README.md)
+and authenticate the printed manifest digest separately. Only a verified
+signed image should be programmed. For unsigned stock profile 01 use
+`--profile 01 --prepared /work/sdk/pristine` with a new workspace and omit
+`--development` and `--download-cache`.
+
+## Export after testing
+
+Run these on the host. The first command previews the destination files.
+The second writes patches for tracked vendor edits, overlays for explicitly
+included new sources, derived configuration diffs and updated manifests.
+It refuses missing inventory entries, unreviewed paths and dirty export
+destinations. For each new or newly modified path outside the manifest,
+append e.g. `--include u-boot/include/my_board.h` to both delta commands.
+The preview skips untracked files ignored by vendor Git rules and known
+U-Boot outputs. Review deletions, ignored sources and reversions manually.
+
+```sh
+python3 scripts/delta.py
+python3 scripts/delta.py --write
+git status --short -- patches overlay manifest
+git diff -- patches overlay manifest
+python3 scripts/prepare.py replay sdk/pristine sdk/review-01
+```
+
+Replay always uses a new destination. For a release, build the replayed
+tree with `--prepared /work/sdk/review-01` and omit `--development` so
+the tracked inventory is enforced. Stage only reviewed source changes,
+including new files. Review `git diff --cached`, then commit and run
+`python3 release/audit-history.py HEAD` before publishing.
 
 ## Test on the Windows host
 
@@ -133,7 +175,7 @@ For example, with `dm-0` mapped as `vroot`, use the following read-only checks.
 ssh workstation 'adb -s BOARD_SERIAL shell cat /sys/block/dm-0/dm/name'
 ssh workstation 'adb -s BOARD_SERIAL shell cat /sys/block/dm-0/size'
 ssh workstation 'adb -s BOARD_SERIAL shell sha256sum /dev/dm-0'
-profile="$EFW_WORK/build06/profile-06"
+profile="output/profile-06"
 offset=$(sed -n 's/^hash_offset=//p' "$profile/producer/verity/security.info")
 head -c "$offset" "$profile/owner/inputs/rootfs.img" | sha256sum
 ```

@@ -15,6 +15,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "scripts"))
+import prepare
 from collect import collect
 from handoff import finish, manifest as write_manifest
 from hooks import install, bound_jobs
@@ -31,7 +33,9 @@ PINS = {
 }
 
 
-def build(profile, source, workspace, download_cache, jobs):
+def build(profile, source, workspace, download_cache, jobs,
+          development=False, configure_only=False):
+    require(not development or profile == "06", "--development requires profile 06")
     source = source.resolve(strict=True)
     require(workspace.parent.resolve(strict=True) == workspace.absolute().parent and
             not os.path.lexists(workspace), "workspace must be a new path without aliases")
@@ -46,20 +50,29 @@ def build(profile, source, workspace, download_cache, jobs):
     require(not workspace.is_relative_to(source), "workspace nested in source")
     require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0,
             "requires non-root Linux x86-64")
-    for name in ("output", "rockdev", "buildroot/output", "u-boot/.config", "u-boot/rep",
-                 "u-boot/keys", "u-boot/legacy_keys", "rkbin/tools/privateKey.pem"):
+    forbidden = ["u-boot/keys", "u-boot/legacy_keys", "rkbin/tools/privateKey.pem"]
+    if development:
+        require(source == Path("/work/sdk/development"), "use containers/run with /work/sdk/development")
+        for rel in ("u-boot/make.sh", "buildroot/package/Makefile.in",
+                    "device/rockchip/common/scripts", "device/rockchip/common/build-hooks"):
+            require((source/rel).samefile(Path("/work/tmp/shadow")/rel),
+                    "missing temporary script mount: " + rel)
+    else:
+        forbidden += ["output", "rockdev", "buildroot/output", "u-boot/.config", "u-boot/rep"]
+    for name in forbidden:
         require(not os.path.lexists(source/name), "not a clean preparation: " + name)
     # Also reject top-level junk that project-level source auditing doesn't see.
     manifest = HERE.parent / "manifest"
     top = {p["path"].split("/")[0] for p in json.loads((manifest/"projects.json").read_text())}
     top |= set(json.loads((manifest/"linkfiles.json").read_text()))
     top |= {".repo", "README.md", "repo.sh", "使用说明.md"}
+    if development:
+        top.update(("output", "common", "rockdev"))
     require(not ({p.name for p in source.iterdir()} - top), "unexpected top-level SDK entries")
     workspace.mkdir(mode=0o700)
     home = workspace/"home"
     home.mkdir(mode=0o700)
-    tmp = workspace/"tmp"
-    tmp.mkdir(mode=0o700)
+    tmp = Path(os.environ["TMPDIR"]).resolve(strict=True)
     env = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                HOME=str(home), TMPDIR=str(tmp), USER=pwd.getpwuid(os.getuid()).pw_name, LANG="C.UTF-8",
                LC_ALL="C.UTF-8", SHELL="/bin/bash", TERM="dumb", PYTHONDONTWRITEBYTECODE="1")
@@ -67,11 +80,11 @@ def build(profile, source, workspace, download_cache, jobs):
     os.environ.clear()
     os.environ.update(env)
     os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:jobs])
-    sdk = workspace/"sdk"
-    subprocess.run(["cp", "-a", "--reflink=auto", "--", source, sdk], check=True)
-    # Delegate provenance checks to preparation (no patching/syncing here).
-    subprocess.run([sys.executable, HERE.parent/"scripts/prepare.py", "verify", sdk,
-                    *(["--pristine"] if profile == "01" else [])], check=True)
+    sdk = source
+    if not development:
+        sdk = workspace/"sdk"
+        subprocess.run(["cp", "-a", "--reflink=auto", "--", source, sdk], check=True)
+        prepare.verify(sdk, pristine=profile == "01")
     for rel, expected in PINS.items():
         require(digest(sdk/rel) == expected, "tool mismatch: "+rel)
     bound_jobs(sdk, jobs)
@@ -86,6 +99,10 @@ def build(profile, source, workspace, download_cache, jobs):
             src, dst = cache/sub, sdk/rel
             require(src.resolve(strict=True) == src and src.is_file() and digest(src) == h,
                     f"bad download: {sub}")
+            if development and os.path.lexists(dst):
+                require(dst.resolve() == dst and dst.is_file() and digest(dst) == h,
+                        f"bad cached download: {sub}")
+                continue
             require(dst.parent.resolve() == dst.parent and not os.path.lexists(dst),
                     f"cache collision: {sub}")
             dst.parent.mkdir(exist_ok=True)
@@ -103,6 +120,9 @@ def build(profile, source, workspace, download_cache, jobs):
                 "profile selection failed")
         lines = (sdk/"output/.config").read_text().splitlines()
         require(("RK_SECURITY=y" in lines) == (profile == "06"), "wrong security configuration")
+        if configure_only:
+            print(f"Configured {config} in {sdk}")
+            return
         vendor("all" if profile == "01" else "efw-neutral")
     stage = workspace/".result"
     stage.mkdir()
@@ -126,9 +146,11 @@ def build(profile, source, workspace, download_cache, jobs):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--profile", choices=CONFIG, required=True)
-    p.add_argument("--prepared", type=Path, required=True, help="verified clean source (copied, never built in place)")
+    p.add_argument("--prepared", type=Path, required=True, help="clean release source or in-place development SDK")
     p.add_argument("--workspace", type=Path, required=True, help="NEW private workspace outside source/repositories")
     p.add_argument("--download-cache", type=Path, help="06 only: read four pinned archives from this dl directory")
+    p.add_argument("--development", action="store_true", help="06 only: build directly in /work/sdk/development")
+    p.add_argument("--configure-only", action="store_true", help="run build.sh defconfig and stop before compilation")
     p.add_argument("--jobs", choices=range(1, 33), metavar="N", default=2, type=int,
                    help="concurrent compile jobs, 1 to 32 (default: 2)")
     return p.parse_args(argv)
@@ -137,6 +159,7 @@ def parse_args(argv=None):
 if __name__ == "__main__":
     args = parse_args()
     try:
-        build(args.profile, args.prepared, args.workspace, args.download_cache, args.jobs)
+        build(args.profile, args.prepared, args.workspace, args.download_cache, args.jobs,
+              args.development, args.configure_only)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(f"fw-build: {exc}")

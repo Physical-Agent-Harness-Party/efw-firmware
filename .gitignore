@@ -1,4 +1,10 @@
-# Keep all build/signing workspaces outside this checkout.
+# Persistent local SDK, builds, logs and signing materials.
+/sdk/
+/cache/
+/logs/
+*.crt
+*.pfx
+*.priv
 /dist/
 /output/
 /keys/

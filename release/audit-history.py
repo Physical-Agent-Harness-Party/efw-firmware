@@ -23,7 +23,8 @@ def audit(tip):
             if kind != b"blob" or mode == b"120000":
                 failures.add((str(path), "external or symlink entry: review required"))
                 continue
-            if (path.suffix.lower() in {".img", ".key", ".pem", ".p12", ".gz", ".xz", ".zip", ".bin"}
+            if (path.parts[0] in {"sdk", "cache", "logs", "dist"}
+                    or path.suffix.lower() in {".crt", ".pfx", ".priv", ".img", ".key", ".pem", ".p12", ".gz", ".xz", ".zip", ".bin"}
                     or set(path.parts) & {".repo", "output", "keys", "__pycache__"}):
                 failures.add((str(path), "disallowed source path"))
             if oid in scanned:

@@ -1,19 +1,60 @@
 #!/bin/bash
-# Run as the invoking user. Only the private workspace is writable on the host.
+# Mount build inputs separately so the SDK sees neither owner keys nor the full checkout.
 set -eu
 : "${TMPDIR:?set TMPDIR to the host temporary directory}"
-: "${EFW_WORK:?set EFW_WORK to a private local build directory}"
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-work=$(realpath -e -- "$EFW_WORK")
-if [[ ! -d $work || ! -O $work || $(stat -c %a "$work") != 700 ||
-      $work == "$repo" || $work == "$repo/"* || $repo == "$work/"* ]]; then
-    echo 'Use an owned, mode 0700 workspace separate from the source checkout.' >&2
-    exit 1
+mounts=()
+bind() {
+    mounts+=(--mount "type=bind,src=$1,dst=$2${3:-}")
+}
+for part in generation manifest overlay patches scripts tests release signing/owner.py; do
+    bind "$repo/$part" "/src/$part" ,readonly
+done
+if [[ ${1:-} == python3 && ${2:-} == release/audit-history.py ]]; then
+    bind "$repo/.git" /src/.git ,readonly
 fi
-mkdir -p -- "$work/tmp"
-exec docker run --rm --user "$(id -u):$(id -g)" \
-    --mount "type=bind,src=$repo,dst=/src,readonly" \
-    --mount "type=bind,src=$work,dst=/work" \
+if [[ -n ${EFW_WORK:-} ]]; then
+    work=$(realpath -e -- "$EFW_WORK")
+    if [[ ! -d $work || ! -O $work || $(stat -c %a "$work") != 700 ||
+          $work == "$repo" || $work == "$repo/"* || $repo == "$work/"* ]]; then
+        echo 'EFW_WORK must be a separate private directory with mode 0700.' >&2
+        exit 1
+    fi
+    bind "$work" /work
+else
+    for part in sdk cache output logs; do
+        path="$repo/$part"
+        [[ ! -L $path ]] || { echo "Refusing symlink: $path" >&2; exit 1; }
+        mkdir -m 700 -p -- "$path"
+        [[ -O $path && $(stat -c %a "$path") == 700 ]] ||
+            { echo "Require an owned private directory with mode 0700: $path" >&2; exit 1; }
+        if [[ $part == sdk || $part == cache ]]; then
+            bind "$path" "/work/$part" ,readonly
+        else
+            bind "$path" "/work/$part"
+        fi
+    done
+fi
+scratch=$(mktemp -d "${TMPDIR%/}/efw-build.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+bind "$(realpath "$scratch")" /work/tmp
+if [[ ${1:-} == generation/fw-build && " $* " == *" --development "* ]]; then
+    [[ -z ${EFW_WORK:-} ]] || { echo 'Unset EFW_WORK for development.' >&2; exit 1; }
+    dev="$repo/sdk/development"
+    [[ -d $dev && ! -L $dev ]] || exit 1
+    exec 9<"$dev"
+    flock -n 9 || { echo 'Development build already running.' >&2; exit 1; }
+    bind "$dev" /work/sdk/development
+    # Only these small inputs receive job limits and keyless build hooks.
+    for rel in u-boot/make.sh buildroot/package/Makefile.in \
+               device/rockchip/common/{scripts,build-hooks}; do
+        [[ $(realpath -e "$dev/$rel") == "$dev/$rel" ]] || exit 1
+        mkdir -p "$scratch/shadow/$(dirname "$rel")"
+        cp -a -- "$dev/$rel" "$scratch/shadow/$rel"
+        bind "$scratch/shadow/$rel" "/work/sdk/development/$rel"
+    done
+fi
+docker run --rm --user "$(id -u):$(id -g)" "${mounts[@]}" \
     --env http_proxy --env https_proxy --env no_proxy --env all_proxy \
     --env TMPDIR=/work/tmp --env PYTHONDONTWRITEBYTECODE=1 \
     efw-rk3588:22.04 "$@"

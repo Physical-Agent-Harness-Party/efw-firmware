@@ -6,10 +6,11 @@ for the differences between profiles 01 and 06.
 
 This is a source delta against ATK's 2026-04-17 RK3588 Linux 6.1 SDK,
 not a mirror of the SDK. Bring your own copy of the pinned vendor archive.
-Use a separate writable Linux filesystem for build outputs. Do not run
-preparation or generation inside an existing SDK checkout.
+Keep persistent local data in the Git-ignored directories `sdk/`, `cache/`,
+`output/` and `logs/`. Reserve `$TMPDIR` for temporary files. Use a new
+destination when preparing or replaying an SDK.
 
-1. **Prepare** disposable SDK trees following [the preparation guide](docs/preparation.md).
+1. **Prepare** the local SDK trees with [the setup guide](docs/local-development.md).
    Keep the pristine tree for profile `01`; use the reconstructed tree for `06`.
 2. **Build** with [`generation/fw-build`](generation/README.md) (see `--help`). Profile `01` is the
    vendor unsigned workflow. Profile `06` is the verified-boot workflow:
@@ -18,7 +19,13 @@ preparation or generation inside an existing SDK checkout.
 3. **Sign and verify** the profile `06` bundle using the [owner tool](signing/README.md)
    on a trusted signing host. Authenticate the bundle and its executable tools
    independently before exposing a signing key. A checksum distributed with
-  a bundle is useful for transfer integrity, not signer authorization.
+   a bundle is useful for transfer integrity, not signer authorization.
+
+For daily development, edit `sdk/development/`, build with `--development`,
+then run `python3 scripts/delta.py` to preview the source changes for Git.
+Only `--write` exports them. For offline signing, transfer the standalone
+`efw-sign` launcher, its Docker image and the authenticated owner bundle.
+The signing host can generate its own OpenSSL key without an SDK checkout.
 
 To obtain the four additional Buildroot downloads independently of any existing
 SDK, run `bash release/fetch-verified-downloads.sh /path/to/new-cache`

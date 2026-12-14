@@ -1,5 +1,5 @@
 #!/bin/bash -e
-# Installed as a NEW vendor build-hook for one clean, disposable profile-06 SDK.
+# Installed as a NEW vendor build-hook for one profile-06 build invocation.
 # Ordinary mk-all, mk-loader, mk-security and the signed release path are unchanged.
 BUILD_CMDS=efw-neutral
 usage_hook() { usage_oneline efw-neutral "generate non-flashable owner inputs"; }

@@ -1,18 +1,23 @@
 # Build one ATK-DLRK3588 profile in a private workspace
 
-Prepare the pinned vendor archive with `scripts/prepare.py prepare --keep-pristine`
-first (see `docs/preparation.md`). Supply the **pristine** SDK for 01 and the
-**reconstructed** SDK for 06. `fw-build` copies the selected tree, rechecks it
+For daily builds, use [in-place development](../docs/local-development.md#edit-build-and-test).
+This mode keeps intermediate files in `sdk/development` and applies job
+limits and hooks to container-only copies of the affected scripts.
+
+## Clean release builds
+
+For a new checkout, follow the [local setup guide](../docs/local-development.md). Supply the **pristine** SDK for 01 and the
+**clean replayed** SDK for 06. For releases, `fw-build` copies the selected tree, rechecks it
 using the preparation verifier, then runs only its disposable copy. It does
 not use existing SDK outputs, an existing build workspace, board access,
 flash utilities, or a developer/owner key directory.
 
 ```sh
-generation/fw-build --profile 06 --prepared /work/prepared/profile-06 \
-  --workspace /work/build06 --jobs 2 --download-cache /work/cache/buildroot/dl
+containers/run generation/fw-build --profile 06 --prepared /work/sdk/review-01 \
+  --workspace /work/output/build06 --jobs 2 --download-cache /work/cache/buildroot
 # Run separately, not concurrently on a memory-limited host:
-generation/fw-build --profile 01 --prepared /work/prepared/atk_dlrk3588_linux6.1 \
-  --workspace /work/build01 --jobs 2
+containers/run generation/fw-build --profile 01 --prepared /work/sdk/pristine \
+  --workspace /work/output/build01 --jobs 2
 ```
 
 The 06 download cache switch is optional; it allows exactly the four source
@@ -53,7 +58,9 @@ additionally checks SHA-256 of `rkImageMaker`, `afptool`, `boot_merger`,
 `rk_sign_tool` before build; `collect.py` checks the owner input pins.
 `mkimage` and `fit_check_sign` are native binaries compiled by this very
 U-Boot build and hashed in the output manifest, never substituted by distro
-tools. All generated files and binaries stay outside this repository.
+tools. Release outputs belong in ignored `output/` workspaces.
+Use [the development workflow](../docs/local-development.md) to build unexported
+edits with `--development` or test configuration with `--configure-only`.
 
 ## What is verified
 

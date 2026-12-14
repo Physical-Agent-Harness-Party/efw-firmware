@@ -81,7 +81,7 @@ def layout(directory, leaves):
             layout(child, tails)
 
 
-def verify(root, pristine=False):
+def inspect_tree(root, development=False):
     root = root.resolve(strict=True)
     require((root / ".repo").resolve() == root / ".repo", "external .repo control directory")
     archive = load("archive")
@@ -96,11 +96,11 @@ def verify(root, pristine=False):
     require(sorted(paths) == sorted((root / ".repo/project.list").read_text().splitlines())
             and len(projects) == len(paths) == 65, "project list drift")
     links = load("linkfiles")
-    layout(root, paths | set(links) | {".repo", "README.md", "repo.sh", "使用说明.md"})
+    generated = {"common", "output", "rockdev"} & {p.name for p in root.iterdir()} if development else set()
+    layout(root, paths | generated | set(links) | {".repo", "README.md", "repo.sh", "使用说明.md"})
     for name, target in links.items():
         require(os.readlink(root / name) == target, f"link drift: {name}")
-    files = {} if pristine else load("files")
-    changes = set()
+    tracked, added = set(), set()
     for p in projects:
         path = root / p["path"]
         control = root / ".repo/projects" / (p["path"] + ".git")
@@ -116,6 +116,8 @@ def verify(root, pristine=False):
         require(not git(path, "diff", "--cached", "--name-only", "-z"), f"staged edits: {path}")
         modified = names(git(path, "diff", "--no-ext-diff", "--name-only", "-z", "HEAD"))
         exclude_cache = ["--exclude=/dl/"] if p["path"] == "buildroot" else []
+        if development:
+            exclude_cache.append("--exclude-standard")
         extra = names(git(path, "ls-files", "--others", "-z", *exclude_cache))
         for item in extra:
             full = p["path"] + "/" + item
@@ -123,17 +125,26 @@ def verify(root, pristine=False):
                 continue
             if full in links or (item.endswith("/") and full[:-1] in paths):
                 continue
-            changes.add(full)
-        changes.update(p["path"] + "/" + item for item in modified)
+            added.add(full)
+        tracked.update(p["path"] + "/" + item for item in modified)
+    if not development:
+        require(cache_digest(root / "buildroot/dl") == load("download-cache"), "vendor cache drift")
+    return tracked, added
+
+
+def verify(root, pristine=False):
+    root = root.resolve(strict=True)
+    files = {} if pristine else load("files")
+    tracked, added = inspect_tree(root)
+    changes = tracked | added
     require(changes == set(files), f"source path drift: {sorted(changes ^ set(files))[:30]}")
-    require(cache_digest(root / "buildroot/dl") == load("download-cache"), "vendor cache drift")
     for name, expected in files.items():
         path = root / name
         require(path.resolve() == path and path.is_file(), f"not a regular source: {name}")
         with path.open("rb") as f:
             require(digest(f) == expected["sha256"], f"source byte drift: {name}")
         require(oct(stat.S_IMODE(path.stat().st_mode)) == expected["mode"], f"mode drift: {name}")
-    print(f"Verified 65 project refs, {len(links)} links, {len(files)} curated paths: {root}",
+    print(f"Verified 65 project refs, {len(load('linkfiles'))} links, {len(files)} curated paths: {root}",
           flush=True)
 
 
@@ -173,6 +184,8 @@ def check_destination(destination):
     parent = destination.absolute().parent
     require(parent.resolve(strict=True) == parent, "destination parent must not be aliased")
     for ancestor in (parent, *parent.parents):
+        if ancestor == REPO and parent.is_relative_to(REPO / "sdk"):
+            break
         require(not (ancestor / ".repo").exists() and not (ancestor / ".git").exists(),
                 "destination must be outside existing source checkouts")
 

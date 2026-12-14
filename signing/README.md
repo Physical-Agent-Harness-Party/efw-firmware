@@ -1,6 +1,75 @@
 # Offline owner signing (ATK-DLRK3588, profile 06 only)
 
-The bundle root passed to `owner.py --bundle` contains regular files:
+Use this tool to sign an unsigned profile 06 bundle with your own OpenSSL
+key. It produces a verified `update.img`. The signing machine needs no SDK,
+compiler, Git checkout, board or connection to the developer’s machine.
+A previously packed `update.img` cannot replace the unsigned bundle.
+
+## Standalone installation
+
+Build on a trusted x86-64 Linux host with Docker from the `signing/`
+directory. Only `Dockerfile`, `.dockerignore` and `owner.py` are needed to
+build the image. The Docker context excludes keys, bundles and images.
+Keep keys outside this directory.
+
+```sh
+docker build --build-arg http_proxy --build-arg https_proxy \
+    --build-arg no_proxy --build-arg all_proxy -t efw-sign:1 .
+docker save -o "${TMPDIR:?}/efw-sign-image.tar" efw-sign:1
+```
+
+Transfer the image archive and executable `efw-sign` launcher to the trusted
+offline signing host. Authenticate both before use. The host needs local
+Docker, Python 3 and OpenSSL. Run the next command once on that host, or
+skip it if the image is already installed.
+
+```sh
+docker load -i efw-sign-image.tar
+./efw-sign --help
+```
+
+## Sign with your own key
+
+Work in a private directory on the signing host alongside the launcher.
+Keep the unencrypted private key under your control. The following commands
+create a new identity and must be run only once in a fresh directory.
+If you already have an RSA-2048 private key with exponent 65537, skip key
+generation and create a matching certificate only if needed.
+
+```sh
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out owner.key
+openssl req -new -x509 -sha256 -key owner.key -out owner.crt \
+    -days 3650 -subj /CN=firmware-owner
+```
+
+Set `BUNDLE` to the directory containing `inputs/`, `tools/` and `SHA256SUMS`.
+Obtain `MANIFEST_SHA256` from the producer’s authenticated release channel.
+The producer prints it as `SHA256(SHA256SUMS)`. A checksum supplied alongside
+an untrusted bundle cannot authenticate it. The signer executes native tools
+from this bundle with access to your signing key.
+
+```sh
+: "${TMPDIR:?set TMPDIR to a local directory for staging the signed image}"
+: "${BUNDLE:?set BUNDLE to the authenticated profile 06 owner bundle}"
+: "${MANIFEST_SHA256:?set MANIFEST_SHA256 to the trusted 64-digit lowercase hex digest}"
+./efw-sign sign --bundle "$BUNDLE" --manifest-sha256 "$MANIFEST_SHA256" \
+    --key owner.key --cert owner.crt --out signed
+./efw-sign verify --bundle "$BUNDLE" --manifest-sha256 "$MANIFEST_SHA256" \
+    --cert owner.crt --image signed/update.img
+```
+
+Choose a new output directory for each signature. Verification needs only
+the public certificate, bundle, manifest digest and signed image. The launcher
+disables networking and image pulls, runs under your UID, mounts individual
+inputs read-only and uses an executable tmpfs capped at 8 GiB for signer
+scratch. Allow space under host `$TMPDIR` for a private staging directory
+containing the signed output. Protect scratch and swap according to your
+key-handling policy.
+
+## Bundle contents
+
+The bundle root passed to `--bundle` contains regular files:
 
 ```
 inputs/boot.img          inputs/recovery.img   # unsigned build output (external FIT)
@@ -19,9 +88,9 @@ immutable release; never sign an untrusted bundle. Bundle-local checksums
 alone do not establish provenance of executable code, firmware, init or rootfs.
 There is no key-generation, board, build, or flashing mode. A software key in
 a private local workspace is required. Do not use a shared or backed-up scratch
-directory. Host dependencies: x86-64 Linux, Python 3, OpenSSL 3 CLI, system
+directory. For direct use of `owner.py` outside Docker, install Python 3, OpenSSL 3 CLI,
 `dtc`, `fdtget`, `fdtput`, `cpio`, `veritysetup`, runtime libraries for the
-six packaged ELF tools; allow 6 GiB temporary storage. Every mode requires
+six packaged ELF tools on x86-64 Linux. Allow 6 GiB temporary storage. Every native mode requires
 `--scratch DIRECTORY` or an explicitly set `TMPDIR`. The directory must
 already exist, belong to the current user, have mode `0700`, be accessible,
 and have a plain absolute path with no symlinks, `..`, spaces or shell
@@ -53,16 +122,16 @@ outputs are trusted through release provenance; do not replace them with
 distro binaries. No executable ITS, shell fragment, loader path or packaging
 manifest is accepted from the bundle. All template references are fixed.
 
-## Owner interface
+## Native interface without Docker
 
 ```sh
 umask 077
-# Optional disposable owner identity for a lab run; supply your own key in production.
-openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=firmware-owner \
-    -keyout owner.key -out owner.crt
-export TMPDIR="$(mktemp -d /path/to/trusted/local/storage/owner.XXXXXXXX)"
-python3 owner.py sign --bundle /path/to/bundle --key owner.key --cert owner.crt --out new-result
-python3 owner.py verify --bundle /path/to/bundle --cert owner.crt --image new-result/update.img
+scratch=$(mktemp -d "${TMPDIR:?}/owner.XXXXXXXX")
+python3 owner.py sign --scratch "$scratch" --bundle "$BUNDLE" \
+    --manifest-sha256 "$MANIFEST_SHA256" --key owner.key --cert owner.crt --out signed
+python3 owner.py verify --scratch "$scratch" --bundle "$BUNDLE" \
+    --manifest-sha256 "$MANIFEST_SHA256" --cert owner.crt --image signed/update.img
+rmdir "$scratch"
 ```
 
 For a generator bundle with `SHA256SUMS`, pass `--manifest-sha256 HEX` to

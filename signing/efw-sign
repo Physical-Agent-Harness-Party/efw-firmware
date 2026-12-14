@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Offline Docker launcher for a locally installed efw-sign:1 image."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def mount(source, target, readonly=True):
+    path = source.resolve(strict=True)
+    if any(c in str(path) for c in ',\n\r"'):
+        raise ValueError(f"unsupported Docker mount path: {path}")
+    spec = f"type=bind,src={path},dst={target}"
+    return ["--mount", spec + (",readonly" if readonly else "")]
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    modes = cli.add_subparsers(dest="mode", required=True)
+    for mode in ("sign", "verify"):
+        parser = modes.add_parser(mode)
+        parser.add_argument("--bundle", type=Path, required=True)
+        parser.add_argument("--manifest-sha256", required=True, help="authenticated SHA-256 of SHA256SUMS")
+        parser.add_argument("--cert", type=Path, required=True)
+        if mode == "sign":
+            parser.add_argument("--key", type=Path, required=True)
+            parser.add_argument("--out", type=Path, required=True, help="new output directory")
+        else:
+            parser.add_argument("--image", type=Path, required=True)
+    args = cli.parse_args()
+    os.umask(0o077)
+    command = ["docker", "run", "--rm", "--pull=never", "--network=none", "--read-only",
+               "--cap-drop=ALL", "--security-opt=no-new-privileges",
+               "--user", f"{os.getuid()}:{os.getgid()}",
+               "--tmpfs", "/scratch:rw,exec,nosuid,nodev,size=8g,mode=1777"]
+    command += mount(args.bundle, "/bundle")
+    command += mount(args.cert, "/owner.crt")
+    options = [args.mode, "--bundle", "/bundle", "--cert", "/owner.crt",
+               "--manifest-sha256", args.manifest_sha256]
+    if args.mode == "verify":
+        command += mount(args.image, "/update.img")
+        subprocess.run(command + ["efw-sign:1"] + options + ["--image", "/update.img"], check=True)
+        return
+
+    if os.path.lexists(args.out) or not args.out.parent.is_dir():
+        cli.error("--out must be a new directory under an existing parent")
+    if args.bundle.resolve() in args.out.resolve().parents:
+        cli.error("--out must be outside the bundle")
+    if not os.environ.get("TMPDIR"):
+        cli.error("set TMPDIR to an existing host directory for staging the signed image")
+    command += mount(args.key, "/owner.key")
+    with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"], prefix="efw-") as stage:
+        command += mount(Path(stage), "/result", readonly=False)
+        options += ["--key", "/owner.key", "--out", "/result/signed"]
+        subprocess.run(command + ["efw-sign:1"] + options, check=True)
+        args.out.mkdir(mode=0o700)
+        target = args.out / "update.img"
+        try:
+            shutil.move(Path(stage) / "signed/update.img", target)
+        except OSError:
+            target.unlink(missing_ok=True)
+            args.out.rmdir()
+            raise
+        print(target)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(exc.returncode)
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"efw-sign: {exc}")

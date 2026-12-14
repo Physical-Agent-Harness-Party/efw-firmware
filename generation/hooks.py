@@ -7,7 +7,7 @@ HERE = Path(__file__).resolve().parent
 
 def bound_jobs(sdk, jobs):
     # These three independent schedulers do not all respect MAKEFLAGS or CPU
-    # affinity. Change only job-count expressions in the disposable copy.
+    # affinity. Change only job-count expressions in temporary scripts or the release copy.
     changes = [
         ("u-boot/make.sh", "8644d8676479cc8ce6e7226f2496d8e07289073ead18632e7887ca32c58046c1",
          'JOB=`sed -n "N;/processor/p" /proc/cpuinfo|wc -l`', f"JOB={jobs}"),
