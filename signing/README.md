@@ -5,6 +5,25 @@ key. It produces a verified `update.img`. The signing machine needs no SDK,
 compiler, Git checkout, board or connection to the developer’s machine.
 A previously packed `update.img` cannot replace the unsigned bundle.
 
+## Receiving an exported signing package
+
+If the developer ran `./efw export-signing`, the directory already contains
+the launcher, Docker image and `owner/`. Use a trusted channel to obtain both
+printed digests independently. Verify the package manifest itself first,
+then verify its members before loading or running anything. Use only a
+trusted producer because the bundled executables will access the signing key.
+
+```sh
+# Set PACKAGE_SHA256 and MANIFEST_SHA256 from the authenticated channel.
+printf '%s  SHA256SUMS\n' "${PACKAGE_SHA256:?}" | sha256sum -c - &&
+    sha256sum -c SHA256SUMS &&
+    docker load -i efw-sign-image.tar
+export BUNDLE="$PWD/owner"
+```
+
+Stop on any error. Continue at [Sign with your own key](#sign-with-your-own-key).
+The `MANIFEST_SHA256` value is the digest of `owner/SHA256SUMS`.
+
 ## Standalone installation
 
 Build on a trusted x86-64 Linux host with Docker from the `signing/`

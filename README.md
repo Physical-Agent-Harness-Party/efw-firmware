@@ -1,5 +1,17 @@
 # ATK-DLRK3588 firmware customizations
 
+Start with [统一入口与离线签名](docs/efw.md) for host prerequisites and SDK setup.
+
+```sh
+./efw setup --archive "$ARCHIVE"    # once, or use --sdk-url "$SDK_URL"
+./efw build -j 4                    # profile 06 in place
+./efw export-signing                # hand off to an offline signer
+# Alternatively sign a trusted build locally with your own test key
+./efw sign --key "$KEY" --cert "$CERT" --out output/signed-01
+./efw verify --cert "$CERT" --image output/signed-01/update.img
+./efw export                        # preview SDK changes for Git
+```
+
 See [local container builds and remote board tests](docs/local-development.md)
 for the Linux development workflow and [SDK changes](docs/customizations.md)
 for the differences between profiles 01 and 06.
@@ -15,7 +27,7 @@ destination when preparing or replaying an SDK.
 2. **Build** with [`generation/fw-build`](generation/README.md) (see `--help`). Profile `01` is the
    vendor unsigned workflow. Profile `06` is the verified-boot workflow:
    its handoff to the owner is a signing bundle, not a flashable release.
-   No owner key belongs on the build machine.
+   Keep production keys on the independent signing host.
 3. **Sign and verify** the profile `06` bundle using the [owner tool](signing/README.md)
    on a trusted signing host. Authenticate the bundle and its executable tools
    independently before exposing a signing key. A checksum distributed with

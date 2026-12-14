@@ -1,0 +1,255 @@
+"""Unified ATK-DLRK3588 development and signing commands."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "generation"))
+from handoff import INPUTS, TOOLS, manifest
+from stock import digest, require
+
+PROXIES = ("http_proxy", "https_proxy", "no_proxy", "all_proxy")
+LATEST = "latest-06.json"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def private(name):
+    path = ROOT / name
+    require(not path.is_symlink(), f"Refusing symlink {path}")
+    path.mkdir(mode=0o700, exist_ok=True)
+    require(path.is_dir() and path.stat().st_uid == os.getuid()
+            and path.stat().st_mode & 0o777 == 0o700, f"Require private owned directory (0700) {path}")
+    return path
+
+
+def sdk_archive(args):
+    pin = json.loads((ROOT / "manifest/archive.json").read_text())
+    archive = args.archive or ROOT / "cache" / pin["filename"]
+    if args.sdk_url and not archive.exists():
+        require(args.sdk_url.startswith("https://"), "SDK download requires HTTPS")
+        with tempfile.TemporaryDirectory(dir=archive.parent) as stage:
+            part = Path(stage) / "download"
+            run("curl", "--proto", "=https", "--proto-redir", "=https", "--fail", "--location",
+                "--output", part, "--url", args.sdk_url)
+            require(part.stat().st_size == pin["bytes"] and digest(part) == pin["sha256"],
+                    "Downloaded SDK does not match manifest/archive.json")
+            os.link(part, archive)
+    require(archive.is_file(), f"Supply --archive FILE or --sdk-url HTTPS_URL, or place SDK at {archive}")
+    return archive
+
+
+def setup_sdk(args):
+    sdk = private("sdk")
+    stock, dev = sdk / "pristine", sdk / "development"
+    if any(os.path.lexists(p) for p in (stock, dev)):
+        for tree in (stock, dev):
+            require(not tree.is_symlink() and (tree / ".repo").is_dir()
+                    and (tree / "build.sh").is_file(), f"Incomplete SDK layout at {tree}, preserving all files")
+        require((dev / "device/rockchip/.chips/rk3588/06_atk_dlrk3588_auto2mipi_2hdmi_verified_defconfig").is_file(),
+                "Missing profile 06, preserving existing SDK")
+        print("Reusing local SDKs, keeping all edits and build outputs.", flush=True)
+        return
+    initial = sdk / "initial"
+    require(not os.path.lexists(initial), f"Inspect previous incomplete setup at {initial}")
+    run(sys.executable, ROOT / "scripts/prepare.py", "prepare", sdk_archive(args), initial, "--keep-pristine")
+    (initial / "atk_dlrk3588_linux6.1").rename(stock)
+    (initial / "profile-06").rename(dev)
+    initial.rmdir()
+
+
+def setup(args):
+    require(platform.system() == "Linux" and platform.machine() == "x86_64" and os.getuid() != 0,
+            "Run as an ordinary user on x86-64 Linux")
+    for name in ("docker", "curl", "git", "bzip2", "cp", "flock", "sha256sum"):
+        require(shutil.which(name), f"Missing host tool {name}")
+    run("docker", "info", stdout=subprocess.DEVNULL)
+    for name in ("cache", "logs", "output", "dist"):
+        private(name)
+    setup_sdk(args)
+    cache = ROOT / "cache/buildroot"
+    if not os.path.lexists(cache):
+        with tempfile.TemporaryDirectory(dir=cache.parent) as stage:
+            new = Path(stage) / "buildroot"
+            run("bash", ROOT / "release/fetch-verified-downloads.sh", new)
+            new.rename(cache)
+    for line in (ROOT / "manifest/working-only-downloads.sha256").read_text().splitlines():
+        expected, path = line.split("  ")
+        item = cache / Path(path).relative_to("buildroot/dl")
+        require(item.resolve() == item and item.is_file() and digest(item) == expected,
+                f"Missing or corrupt download {item}")
+    docker = ["docker", "build"]
+    for key in PROXIES:
+        docker.extend(["--build-arg", key])
+    with (ROOT / "containers/Dockerfile").open("rb") as recipe:
+        run(*docker, "--build-arg", f"BUILD_UID={os.getuid()}", "--build-arg",
+            f"BUILD_GID={os.getgid()}", "-t", "efw-rk3588:22.04", "-", stdin=recipe)
+    run(*docker, "-t", "efw-sign:1", ROOT / "signing")
+    print("Ready. Run ./efw build")
+
+
+def unique(prefix):
+    return prefix + "-" + time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid())
+
+
+def build(args):
+    require(not os.getenv("EFW_WORK"), "Unset EFW_WORK to use project-local SDKs")
+    dev = args.profile == "06"
+    tree = "development" if dev else "pristine"
+    require((ROOT / "sdk" / tree / "build.sh").is_file(), "Run ./efw setup first")
+    work = private("output") / unique("build-" + args.profile)
+    command = [ROOT / "containers/run", "generation/fw-build", "--profile", args.profile,
+               "--jobs", str(args.jobs), "--workspace", "/work/output/" + work.name,
+               "--prepared", "/work/sdk/" + tree]
+    if dev:
+        command.extend(["--development", "--download-cache", "/work/cache/buildroot"])
+    if args.configure_only:
+        command.append("--configure-only")
+    print(f"Build log: {work}/build.log", flush=True)
+    run(*command)
+    if args.configure_only:
+        return
+    if not dev:
+        print(work / "stock-01/update.img")
+        return
+    owner = work / "profile-06/owner"
+    pin = digest(owner / "SHA256SUMS")
+    state = private("dist") / LATEST
+    with tempfile.TemporaryDirectory(dir=state.parent) as stage:
+        tmp = Path(stage) / LATEST
+        tmp.write_text(json.dumps({"build": work.name, "sha256": pin}) + "\n")
+        tmp.replace(state)
+    print(f"Bundle: {owner}\nManifest SHA256: {pin}")
+
+
+def select_bundle(args):
+    if args.bundle is not None:
+        require(args.manifest_sha256, "An explicit --bundle requires --manifest-sha256")
+        owner, pin = args.bundle.resolve(strict=True), args.manifest_sha256
+    else:
+        state = private("dist") / LATEST
+        require(state.is_file() and not state.is_symlink(),
+                "Run ./efw build first or supply --bundle and --manifest-sha256")
+        record = json.loads(state.read_text())
+        require(re.fullmatch(r"build-06-[0-9-]+", record["build"]), "Invalid build record")
+        owner = ROOT / "output" / record["build"] / "profile-06/owner"
+        pin = args.manifest_sha256 or record["sha256"]
+    check = owner / "SHA256SUMS"
+    require(check.resolve() == check and check.is_file() and digest(check) == pin,
+            "Wrong bundle manifest SHA256")
+    print(f"Bundle: {owner}\nManifest SHA256: {pin}", flush=True)
+    return owner, pin
+
+
+def signing(args):
+    owner, pin = select_bundle(args)
+    cmd = [ROOT / "signing/efw-sign", args.command, "--bundle", owner,
+           "--manifest-sha256", pin, "--cert", args.cert]
+    if args.command == "sign":
+        out = args.out or private("output") / unique("signed")
+        run(*cmd, "--key", args.key, "--out", out)
+    else:
+        run(*cmd, "--image", args.image)
+
+
+def copy_owner(source, dest, pin):
+    # Only copy the exact files specified by the handoff contract.
+    dest.mkdir()
+    require({p.name for p in source.iterdir()} == {"inputs", "tools", "SHA256SUMS"},
+            "Unexpected bundle entries")
+    for folder, expected in (("inputs", INPUTS), ("tools", TOOLS)):
+        directory = source / folder
+        require(not directory.is_symlink() and {p.name for p in directory.iterdir()} == expected,
+                f"Unexpected {folder} entries")
+        (dest / folder).mkdir()
+        for name in expected:
+            path = directory / name
+            require(not path.is_symlink() and path.is_file() and path.stat().st_size
+                    and (folder != "tools" or os.access(path, os.X_OK)), f"Invalid bundle file {path}")
+            target = dest / folder / name
+            shutil.copyfile(path, target)
+            target.chmod(0o755 if folder == "tools" else 0o644)
+    manifest(dest)
+    require(digest(dest / "SHA256SUMS") == pin, "Exported files differ from trusted manifest")
+
+
+def export_signing(args):
+    owner, pin = select_bundle(args)
+    out = args.out or private("dist") / unique("handoff")
+    require(not os.path.lexists(out) and not out.resolve().is_relative_to(owner),
+            "Choose a new output directory outside the bundle")
+    with tempfile.TemporaryDirectory(dir=out.parent) as stage:
+        package = Path(stage) / "handoff"
+        package.mkdir(mode=0o700)
+        copy_owner(owner, package / "owner", pin)
+        for name in ("efw-sign", "README.md"):
+            shutil.copy(ROOT / "signing" / name, package / name)
+        run("docker", "save", "-o", package / "efw-sign-image.tar", "efw-sign:1")
+        manifest(package)
+        package.rename(out)
+    print(f"Signing package: {out}\nAuthenticate separately before use:")
+    print(f"Package SHA256SUMS: {digest(out / 'SHA256SUMS')}\nOwner SHA256SUMS: {pin}")
+
+
+def export_source(args):
+    command = [sys.executable, ROOT / "scripts/delta.py"]
+    for path in args.include:
+        command.extend(["--include", path])
+    if args.write:
+        command.append("--write")
+    run(*command)
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(prog="efw", description=__doc__)
+    commands = cli.add_subparsers(dest="command", required=True)
+    setup_cmd = commands.add_parser("setup", help="prepare SDKs, downloads and Docker images")
+    choice = setup_cmd.add_mutually_exclusive_group()
+    choice.add_argument("--archive", type=Path, help="local pinned vendor archive")
+    choice.add_argument("--sdk-url", help="HTTPS direct download of the pinned SDK")
+    builder = commands.add_parser("build", help="build in place (06) or build stock firmware (01)")
+    builder.add_argument("--profile", choices=["01", "06"], default="06")
+    builder.add_argument("-j", "--jobs", default=2, type=int, choices=range(1, 33), metavar="N")
+    builder.add_argument("--configure-only", action="store_true")
+    for mode, help_text in (("sign", "sign a trusted local build with your own key"),
+                            ("verify", "verify a signed update.img"),
+                            ("export-signing", "package a build and standalone signer for transfer")):
+        cmd = commands.add_parser(mode, help=help_text)
+        cmd.add_argument("--bundle", type=Path, help="owner directory (default last successful 06 build)")
+        cmd.add_argument("--manifest-sha256", help="trusted digest required for an explicit bundle")
+        if mode != "export-signing":
+            cmd.add_argument("--cert", type=Path, required=True)
+        if mode == "sign":
+            cmd.add_argument("--key", type=Path, required=True)
+        if mode == "verify":
+            cmd.add_argument("--image", type=Path, required=True)
+        else:
+            cmd.add_argument("--out", type=Path, help="new directory under an existing parent")
+    delta = commands.add_parser("export", help="preview or write SDK source changes for Git")
+    delta.add_argument("--include", action="append", default=[])
+    delta.add_argument("--write", action="store_true")
+    args = cli.parse_args(argv)
+    if args.command in ("setup", "build", "sign"):
+        require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR to an existing directory")
+    {"setup": setup, "build": build, "sign": signing, "verify": signing,
+     "export-signing": export_signing, "export": export_source}[args.command](args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"efw: {exc.cmd[0]} exited with status {exc.returncode}")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        sys.exit(f"efw: {exc}")
