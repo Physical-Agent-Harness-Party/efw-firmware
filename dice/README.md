@@ -217,9 +217,19 @@ root, then stages a static client in board tmpfs and checks its digest.
 Two independent processes each check the short-buffer response and read
 the locked record through libteec. Both records must match the reviewed
 reference on one boot. The client requires no supplicant or TA file.
-The host removes its temporary board files after the test. The older
+The host removes its temporary board files after the test. The default
 `probe-test` remains pinned to the separate 4.9 HUK diagnostic image.
 
 The status check passed on the initial normal boot. It does not verify
 the sender's identity or exercise cold reset, recovery, provisioning or
 credential issuance. No OTP or RPMB programming was requested.
+
+Run `./efw dice probe-test --measurement-build` to repeat the read-only HUK
+diagnostic on this specific 4.11 image. It requires the locked status test
+on the same boot and checks the matching BL32 and signed TA digests before
+loading the TA. The 4.11 TA SHA-256 is
+`0464e5a6040ad4f01198e14fa88b70b1577a875f6a3bcc38a57cc99055815686`.
+On this board all four control calls reached the TA. All four valid
+requests returned `TEE_ERROR_NO_DATA`. The command exited unsuccessfully.
+No HUK-derived identity was available. This result does not establish the
+physical OTP contents or the location of a writable HUK field.

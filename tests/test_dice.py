@@ -1,5 +1,6 @@
 """Exercise the wire protocol with ephemeral software fixtures only."""
 import io
+import json
 import tarfile
 from hashlib import sha256
 import os
@@ -233,3 +234,34 @@ class StatusTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     probe.status_test()
                 build.assert_not_called()
+
+    def test_success_report_keeps_selected_build_metadata(self):
+        for current in (False, True):
+            version = "4.11" if current else "4.9"
+            pins = probe.MEASUREMENT_PINS if current else probe.PINS
+            info = ["model", "6.1.141", "vroot", "boot", "tmpfs", "optee: revision " + version, "ready"]
+            with tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(probe, "status_test" if current else "checked_boot",
+                                 return_value=("boot", info)), \
+                    patch.object(probe, "probe_archive", return_value=(Path(tmp), b"archive")) as archive, \
+                    patch.object(probe, "board", side_effect=["created", "a\nb\na\nb\nboot", ""]) as remote, \
+                    patch.object(subprocess, "run"), patch("builtins.print"), \
+                    patch.object(probe, "verify_run", return_value={"A": "a", "B": "b"}):
+                probe.run_test(current)
+                archive.assert_called_once_with(pins)
+                script = remote.call_args_list[1].args[0]
+                self.assertLess(script.index('boot_id)" = "boot"'), script.index("./supplicant"))
+                report = json.loads((Path(tmp) / "first.json").read_text())
+                self.assertEqual(report["ta_sha256"], pins[probe.TA])
+                self.assertEqual(report["kernel"], info[1])
+                self.assertEqual(report["tee"], info[-2])
+                self.assertEqual(report, json.loads((Path(tmp) / "boot.json").read_text()))
+
+    def test_measurement_probe_requires_same_boot_before_ta(self):
+        with patch.object(probe, "checked_boot", return_value=("old", [])), \
+                patch.object(probe, "diagnostic_client", return_value=b"status"), \
+                patch.object(probe, "board", side_effect=["created", "x\nx\nnew", ""]), \
+                patch.object(subprocess, "run"), patch.object(probe, "probe_archive") as archive:
+            with self.assertRaisesRegex(ValueError, "boot changed"):
+                probe.run_test(True)
+            archive.assert_not_called()

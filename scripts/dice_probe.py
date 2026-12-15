@@ -149,14 +149,14 @@ def diagnostic_client(status=False):
         return (Path(work) / ("status" if status else "probe")).read_bytes()
 
 
-def probe_archive():
+def probe_archive(pins=PINS):
     output = ROOT / "output"
     check(output.resolve() == output, "Invalid output directory")
     candidates = []
     for folder in output.glob("dice-firmware-*"):
         path = folder / "tee-raw.bin"
         if (path.resolve() == path and path.is_file() and
-                sha256(path.read_bytes()).hexdigest() == PINS["tee-raw.bin"]):
+                sha256(path.read_bytes()).hexdigest() == pins["tee-raw.bin"]):
             candidates.append(folder)
     check(len(candidates) == 1, "Need exactly one verified read-only lab build")
     folder, = candidates
@@ -169,7 +169,7 @@ def probe_archive():
                 path = folder / member
                 check(path.resolve() == path and path.is_file(), "Invalid probe input")
                 data = path.read_bytes()
-            check(sha256(data).hexdigest() == PINS[member], "Unexpected probe artifact " + member)
+            check(sha256(data).hexdigest() == pins[member], "Unexpected probe artifact " + member)
             entry = tarfile.TarInfo(member)
             entry.size = len(data)
             entry.mode = 0o600 if member == TA else 0o700
@@ -179,6 +179,13 @@ def probe_archive():
 
 STATUS_UBOOT = "c9dea2a82afd3abb70e70ac01de2034d57e37e3fb75196be15d9b8b2677c9dfd"
 STATUS_RECORD = "f2eb2a91d3aa1291cbb93932d57da8ef36924a7fe3465d5e69679801354ef821"
+
+
+MEASUREMENT_PINS = {
+    **PINS,
+    "tee-raw.bin": "de48d6bcc6bf958cfbc1b1f2d8b2706d9fc3233c0c64b6c5d82b9a8385df6324",
+    TA: "0464e5a6040ad4f01198e14fa88b70b1577a875f6a3bcc38a57cc99055815686",
+}
 
 
 def checked_boot(version, uboot):
@@ -202,7 +209,7 @@ sha256sum /dev/dm-0
 cat /proc/sys/kernel/random/boot_id""").splitlines()
     check(hashes == [uboot + "  -", VROOT_SHA + "  /dev/dm-0", boot],
           "Unexpected boot partition, mapped root or boot ID")
-    return boot
+    return boot, info
 
 
 def verify_status(lines, boot):
@@ -213,7 +220,7 @@ def verify_status(lines, boot):
 
 
 def status_test():
-    boot = checked_boot("4.11", STATUS_UBOOT)
+    boot, info = checked_boot("4.11", STATUS_UBOOT)
     data = diagnostic_client(status=True)
     directory = "/tmp/efw-status-" + secrets.token_hex(10)
     check(board(f"umask 077; mkdir {directory} && echo created") == "created", "Staging failed")
@@ -232,12 +239,18 @@ cat /proc/sys/kernel/random/boot_id""").splitlines()
     finally:
         board(f"rm -f {directory}/status; rmdir {directory}")
     print(f"Board {SERIAL}, boot {boot}, OP-TEE 4.11 locked twice, record SHA256 {STATUS_RECORD}")
+    return boot, info
 
 
-def run_test():
-    boot = checked_boot("4.9", UBOOT_SHA)
-    folder, data = probe_archive()
-    print(f"Board {SERIAL}, Linux 6.1.141, boot {boot}", flush=True)
+def run_test(measurement_build=False):
+    if measurement_build:
+        boot, info = status_test()
+        pins = MEASUREMENT_PINS
+    else:
+        boot, info = checked_boot("4.9", UBOOT_SHA)
+        pins = PINS
+    folder, data = probe_archive(pins)
+    print(f"Board {SERIAL}, Linux {info[1]}, boot {boot}", flush=True)
     directory = "/tmp/efw-probe-" + secrets.token_hex(10)
     challenges = [(c, secrets.token_bytes(32)) for c in "ABAB"]
     calls = "\n".join(f"timeout 10 ./probe {c} {nonce.hex()}" for c, nonce in challenges)
@@ -264,7 +277,7 @@ cat /proc/sys/kernel/random/boot_id""").splitlines()
     keys = verify_run(challenges, result[:4])
     # Results are public verification metadata only.
     report = dict(serial=SERIAL, kernel=info[1], tee=info[-2], boot=boot,
-                  ta_sha256=PINS[TA], spki_sha256=keys)
+                  ta_sha256=pins[TA], spki_sha256=keys)
     print(json.dumps(report, indent=2))
     baseline = folder / "first.json"
     if baseline.exists():

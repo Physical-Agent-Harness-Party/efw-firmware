@@ -258,7 +258,9 @@ def main(argv=None):
     dice = commands.add_parser("dice", help="lab-only upstream OP-TEE evaluation")
     actions = dice.add_subparsers(dest="action", required=True)
     actions.add_parser("probe-build")
-    actions.add_parser("probe-test")
+    probe = actions.add_parser("probe-test")
+    probe.add_argument("--measurement-build", action="store_true",
+                       help="use the reviewed read-only OP-TEE 4.11 build and require locked measurements")
     actions.add_parser("status-test", help="compare locked lab boot measurements with the reviewed record")
     firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
     firmware.add_argument("--bundle", type=Path)
@@ -270,8 +272,9 @@ def main(argv=None):
         if args.action == "firmware":
             return dice_firmware(args)
         if args.action == "status-test":
-            return dice_probe.status_test()
-        return dice_probe.build() if args.action == "probe-build" else dice_probe.run_test()
+            dice_probe.status_test()
+            return
+        return dice_probe.build() if args.action == "probe-build" else dice_probe.run_test(args.measurement_build)
     if args.command in ("setup", "build", "sign"):
         require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR to an existing directory")
     {"setup": setup, "build": build, "sign": signing, "verify": signing,
