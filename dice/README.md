@@ -87,6 +87,31 @@ Expect `/efw/bin/efw-dice-denial` to confirm four denials and
 `/efw/bin/efw-dice-status` to report the boot record and owner digest.
 No key or certificate is available for TLS in this build.
 
+### Repeat the runtime board check
+
+Run `./efw dice runtime-test` with the test board connected to the Windows
+host in normal ADB mode. This reads the installed image on serial
+`49bb4dccb88f6d4d` and never invokes the updater. It is pinned to the
+following signed build from `d66f3b5`. A rebuild needs fresh review and
+pins, even with the same source and signing key.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Owner manifest | `c52a971769496533a9137001948cb440db416cb9594b25ba3a4bf9941aef6f8a` |
+| Signed update.img | `979b93133c44ba7ec6d478eb7e32ef1d2513b45fdda293e291a443331cbc4a35` |
+| BL32 | `3c45160aa1ba3f09a03e3fd9e1723ab94775c4fafe5d93ce7edcc3a2a45f640f` |
+| Locked record with owner digest | `58dee83b57aa109cf79c15eaeea473e2231ad14a86a57caaed55f6c4f5ea1749` |
+
+On 2026-12-15 the updater reported `verified: false`. Independent readback
+of the packaged lengths of U-Boot, boot, recovery and rootfs and the full
+mapped vroot matched the offline image audit. The board booted OP-TEE
+4.11 and returned the expected locked boot record and owner digest twice.
+The early TA returned access denied with trusted application origin and
+zero output for both roles and commands. OpenSSL loaded both providers
+and the PKCS#11 URI loader. Neither role yielded a certificate or signing
+key. This check exercises the closed authorization path only. The owner
+digest is in the signed BL32 image. No OTP or RPMB provisioning was run.
+
 ### Board safety
 
 Only use a verified, signed image built with the `readonly` policy for

@@ -211,6 +211,33 @@ class BootTests(unittest.TestCase):
 
 
 class StatusTests(unittest.TestCase):
+    def test_runtime_requires_denial_and_active_provider(self):
+        record = bytes(280)
+        lines = [record.hex(), record.hex(), "PASS identity TA denied both operations for both roles",
+                 "default", "version: 3.5.10", "status: active", "pkcs11", "version: 1.3.0",
+                 "status: active", "pkcs11 @ pkcs11"]
+        for role in ("tls", "challenge"):
+            lines.extend(["DICE identity unavailable or malformed", "cert=1",
+                          f"Could not find private key from pkcs11:token=EFW-DICE;object={role};type=private",
+                          "sign=1"])
+        lines.append("boot")
+        with patch.object(probe, "RUNTIME_RECORD", sha256(record).hexdigest()):
+            probe.verify_runtime(lines, "boot")
+            for i in range(len(lines)):
+                bad = lines.copy()
+                bad[i] = "unexpected"
+                with self.assertRaises(ValueError):
+                    probe.verify_runtime(bad, "boot")
+            with self.assertRaises(ValueError):
+                probe.verify_runtime(["ff"*280]*2 + lines[2:], "boot")
+
+    def test_runtime_stops_on_partition_mismatch(self):
+        with patch.object(probe, "checked_boot", return_value=("boot", [])), \
+                patch.object(probe, "board", return_value="wrong") as call:
+            with self.assertRaisesRegex(ValueError, "Unexpected partition"):
+                probe.runtime_test()
+            self.assertEqual(call.call_count, 1)
+
     def test_record_and_boot_must_match(self):
         record = bytes(range(216))
         good = record.hex()

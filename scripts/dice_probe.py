@@ -202,7 +202,7 @@ MEASUREMENT_PINS = {
 }
 
 
-def checked_boot(version, uboot):
+def checked_boot(version, uboot, vroot=VROOT_SHA):
     info = board("""cat /proc/device-tree/model
 echo
 uname -r
@@ -221,9 +221,63 @@ echo ready""").replace("\0", "").splitlines()
     hashes = board("""head -c 4194304 /dev/block/by-name/uboot | sha256sum
 sha256sum /dev/dm-0
 cat /proc/sys/kernel/random/boot_id""").splitlines()
-    check(hashes == [uboot + "  -", VROOT_SHA + "  /dev/dm-0", boot],
+    check(hashes == [uboot + "  -", vroot + "  /dev/dm-0", boot],
           "Unexpected boot partition, mapped root or boot ID")
     return boot, info
+
+
+# Signed d66f3b5 runtime image. These pins apply only to this lab build.
+RUNTIME_UBOOT = "169d3b1b138b884581cae6adf01b7067b72711d58d62fe040d35395b31d7626f"
+RUNTIME_VROOT = "25c488a2031526c04a7dd056826bf2e6f78c8156b280f6793e356d840872639f"
+RUNTIME_RECORD = "58dee83b57aa109cf79c15eaeea473e2231ad14a86a57caaed55f6c4f5ea1749"
+
+
+def runtime_boot():
+    boot, _ = checked_boot("4.11", RUNTIME_UBOOT, RUNTIME_VROOT)
+    for name, size, pin in (
+        ("boot", 49176576, "922e146ac46f5b482afe618cbda22f155f3f2ff3a32e005dfa68a558467b93c3"),
+        ("recovery", 55597056, "773395909c328a073d819acb6e2677f3e4b8f8c8604115c51aee9d618d9fdd3e"),
+        ("rootfs", 663732224, "e5cb0fc7ba545b0a2841de7256028a4987039b4fbed4fb3ad50ac7d1edf82069"),
+    ):
+        result = board(f"head -c {size} /dev/block/by-name/{name} | sha256sum")
+        check(result == pin + "  -", "Unexpected partition: " + name)
+    check(board("cat /proc/sys/kernel/random/boot_id") == boot, "Boot changed during readback")
+    print(f"Board {SERIAL}, boot {boot}, OP-TEE 4.11, all four partitions and vroot matched")
+    return boot
+
+
+def verify_runtime(lines, boot):
+    check(len(lines) >= 3 and lines[-1] == boot, "Incomplete runtime check or boot changed")
+    check(lines[0] == lines[1] and re.fullmatch("[0-9a-f]{560}", lines[0]) and
+          sha256(bytes.fromhex(lines[0])).hexdigest() == RUNTIME_RECORD,
+          "Unexpected OP-TEE measurements or owner")
+    check(lines[2] == "PASS identity TA denied both operations for both roles",
+          "Missing trusted application denial")
+    expected = ["default", "version: 3.5.10", "status: active",
+                "pkcs11", "version: 1.3.0", "status: active", "pkcs11 @ pkcs11"]
+    for role in ("tls", "challenge"):
+        expected.extend(["DICE identity unavailable or malformed", "cert=1",
+                         "Could not find private key from pkcs11:token=EFW-DICE;object=" +
+                         role + ";type=private", "sign=1"])
+    check(lines[3:-1] == expected, "Unexpected OpenSSL provider, certificate or key response")
+
+
+def runtime_test():
+    boot = runtime_boot()
+    lines = board("""cd /efw/bin
+timeout 10 ./efw-dice-status
+timeout 10 ./efw-dice-status
+timeout 10 ./efw-dice-denial
+timeout 10 ./openssl list -providers | awk '/^  [a-z]|version:|status:/ {$1=$1; print}'
+timeout 10 ./openssl list -store-loaders | awk '/pkcs11/ {$1=$1; print}'
+for role in tls challenge; do
+    timeout 10 ./efw-dice-certs "$role" leaf 2>&1 || echo "cert=$?"
+    echo test | timeout 10 ./openssl dgst -sha256 -sign "pkcs11:token=EFW-DICE;object=$role;type=private" 2>&1 || echo "sign=$?"
+done
+cat /proc/sys/kernel/random/boot_id""").splitlines()
+    verify_runtime(lines, boot)
+    print(f"Locked measurements and owner matched twice, SHA256 {RUNTIME_RECORD}")
+    print("PASS OpenSSL 3.5.10, PKCS#11 provider 1.3.0, TA denial and both unavailable roles")
 
 
 def verify_status(lines, boot):
