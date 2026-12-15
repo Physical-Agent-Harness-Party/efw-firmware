@@ -644,8 +644,9 @@ as an OCTET STRING under noncritical OID
 `2.25.59581949358681074320932904467845915357.1`. This allows a standard
 TLS verifier to process the chain. A DICE-aware verifier must additionally
 verify the attestation signature, match the issuer public key and evidence
-digest, and enforce the measured inputs. The host test performs these
-checks before starting TLS. TLS chain validation alone cannot enforce them.
+digest, and enforce the measured inputs. The host server performs these
+checks after the TLS handshake and before processing application requests.
+TLS chain validation alone cannot enforce them.
 The TLS leaf has clientAuth usage. The challenge leaf uses application OID
 `2.25.59581949358681074320932904467845915357.2`.
 
@@ -660,6 +661,41 @@ including leading zeros. The lab enrollment CA issues one-day certificates. Issu
 are fixed for reproducibility. The verifier must check chain validity and
 enrollment policy using a trusted clock.
 
+### Verify a connected TLS client
+
+On a Python server with `cryptography`, require client certificates, use
+a trusted clock and validate the chain against the enrollment CA. After
+a successful full handshake, obtain the peer leaf directly from that
+connection. Receive the measured issuer and attestation DER over the same
+connection. Reject missing data, timeouts or any verification exception
+before handling application requests.
+
+```python
+from dice.verify_peer import verify_tls_peer
+
+verify_tls_peer(
+    tls.getpeercert(binary_form=True), issuer_der, evidence_der,
+    device_der=enrolled_device_der, policy=approved_authority_frame,
+)
+```
+
+Use the public DeviceID certificate retained at enrollment and the exact
+312 bytes of `inputs/dice-authority.bin` from an independently authenticated,
+approved signing bundle. Never accept these two policy inputs from the
+client. Update the approved frame when approving a new firmware version.
+The verifier checks the leaf signature and client role, the issuer and
+evidence signatures under the pinned device key, the evidence digest,
+and all measured claims. It returns normally on success and raises on
+failure. The TLS handshake supplies proof of current key possession.
+The evidence is deterministic and does not establish boot time or freshness
+by itself. Apply revocation and session resumption policy separately.
+
+The loopback test in `tests/identity/enroll.py` sends the first certificate
+from `efw-dice-certs tls intermediates` converted to DER, followed by the
+DER from `efw-dice-certs tls evidence`. Each is prefixed with its unsigned
+two-byte big-endian length, limited to 2048 bytes. This framing is an
+application example and requires no TLS protocol changes.
+
 ### Remaining hardware requirements
 
 The installed runtime checks the locked owner digest inside the identity
@@ -670,5 +706,5 @@ enrollment and operational key authorization remain disabled.
 Before enabling the TA, authenticate the measurement sender and earlier
 boot stages, establish the HUK source and validate hardware isolation.
 Select the deployment enrollment root, issue a verified public DeviceID
-certificate and provide a way to deliver the exported evidence to the
-verifier. The target must never accept a Linux-supplied UDS.
+certificate and integrate the evidence exchange into the deployed
+application. The target must never accept a Linux-supplied UDS.

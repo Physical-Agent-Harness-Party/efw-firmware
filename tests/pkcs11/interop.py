@@ -62,7 +62,17 @@ def uri(role):
     return f"pkcs11:token=EFW-DICE;object={role};type=private"
 
 
-def serve(sock, ca):
+def receive(tls, size):
+    data = bytearray()
+    while len(data) < size:
+        part = tls.recv(size - len(data))
+        if not part:
+            raise ValueError("Truncated TLS input")
+        data.extend(part)
+    return bytes(data)
+
+
+def serve(sock, ca, check_peer):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.verify_mode = ssl.CERT_REQUIRED
@@ -72,31 +82,46 @@ def serve(sock, ca):
         conn.settimeout(6)
         with ctx.wrap_socket(conn, server_side=True) as tls:
             assert tls.version() == "TLSv1.3"
-            assert tls.getpeercert(binary_form=True) == Path("tls.der").read_bytes()
-            assert tls.recv(64) == b"request\n"
+            peer = tls.getpeercert(binary_form=True)
+            assert peer == Path("tls.der").read_bytes()
+            if check_peer:
+                try:
+                    parts = []
+                    for _ in range(2):
+                        size = int.from_bytes(receive(tls, 2), "big")
+                        if not 0 < size <= 2048:
+                            raise ValueError("Invalid attestation frame")
+                        parts.append(receive(tls, size))
+                    check_peer(peer, *parts)
+                except ValueError:
+                    tls.sendall(b"denied\n")
+                    tls.unwrap().close()
+                    return
+            assert receive(tls, 8) == b"request\n"
             tls.sendall(b"authenticated\n")
             tls.unwrap().close()
 
 
-def mutual_tls(ca="root.pem", chain=True):
+def mutual_tls(ca="root.pem", chain=True, *, check_peer=None, frame=b"", deny=False):
     with socket.socket() as sock, ThreadPoolExecutor(max_workers=1) as pool:
         sock.bind(("127.0.0.1", 0))
         sock.settimeout(8)
         sock.listen(1)
-        server = pool.submit(serve, sock, ca)
+        server = pool.submit(serve, sock, ca, check_peer)
         extra = ["-cert_chain", "intermediates.pem"] if chain else []
         negative = not chain or ca != "root.pem"
+        payload = frame if deny else frame + b"request\n"
         reply = run("s_client", "-connect", "127.0.0.1:" + str(sock.getsockname()[1]),
                     "-tls1_3", "-quiet", "-verify_return_error", "-verify_hostname", "server",
                     "-CAfile", "root.pem", "-cert", "leaf.pem", "-key", uri("tls"), *extra,
-                    config=conf, data=b"request\n", fail=negative)
+                    config=conf, data=payload, fail=negative)
         try:
             server.result()
         except ssl.SSLCertVerificationError:
             if not negative:
                 raise
         else:
-            assert not negative and reply == b"authenticated\n"
+            assert not negative and reply == (b"denied\n" if deny else b"authenticated\n")
 
 
 def exercise(module):

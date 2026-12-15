@@ -9,7 +9,8 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from interop import exercise, issue, run
+from interop import exercise, issue, mutual_tls, run
+from verify_peer import verify_tls_peer
 
 DICE = x509.ObjectIdentifier("1.3.6.1.4.1.11129.2.1.24")
 BINDING = x509.ObjectIdentifier("2.25.59581949358681074320932904467845915357.1")
@@ -145,6 +146,8 @@ print("PASS enrolled DeviceID, evidence signature and claims, TLS issuer binding
 
 
 def modified(original, index):
+    if index < 0:
+        index += len(original)
     return original[:index] + bytes([original[index] ^ 1]) + original[index + 1:]
 
 
@@ -220,6 +223,37 @@ Path("device.der").write_bytes(saved_device)
 assert get("tls", "leaf") == Path("leaf.pem").read_bytes()
 print("PASS changes to measurements, SVN, authority, UDS, enrollment and stale fingerprint", flush=True)
 exercise("core")
+
+
+def packet(der):
+    return len(der).to_bytes(2, "big") + der
+
+
+def checker(pin, policy):
+    def check(peer, measured, proof):
+        verify_tls_peer(peer, measured, proof, device_der=pin, policy=policy)
+    return check
+
+
+policy = b"EFW-DICE-SPKI-v1" + record + authority + b"EFW-DICE-END--v1"
+measured = issuer.public_bytes(serialization.Encoding.DER)
+frame = packet(measured) + packet(evidence)
+check = checker(saved_device, policy)
+mutual_tls(check_peer=check, frame=frame)
+for wrong in (packet(measured) + b"\x00\x00", modified(frame, -1),
+              packet(evidence) + packet(measured)):
+    mutual_tls(check_peer=check, frame=wrong, deny=True)
+mutual_tls(check_peer=checker(second.public_bytes(serialization.Encoding.DER), policy),
+           frame=frame, deny=True)
+for index in (16 + 8, 16 + 56, 232):
+    mutual_tls(check_peer=checker(saved_device, modified(policy, index)), frame=frame, deny=True)
+for leaf in (Path("challenge.der").read_bytes(), modified(Path("tls.der").read_bytes(), -1)):
+    try:
+        check(leaf, measured, evidence)
+    except ValueError:
+        continue
+    raise AssertionError("accepted wrong role or altered peer")
+print("PASS live TLS peer evidence, missing, tampered, swapped, wrong DeviceID and boot policy")
 
 
 # These synthetic inputs exercise both DER INTEGER leading-zero cases.
