@@ -102,3 +102,10 @@ int get_evidence(unsigned role, const uint8_t fingerprint[32],
     *size = 0;
     return 0;
 }
+
+int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size)
+{
+    (void)der;
+    *size = 0;
+    return 0;
+}

@@ -13,6 +13,16 @@ int main(void)
 {
     struct inputs in = {0};
     assert(read_locked_boot(&in) && in.authority[0] == 1);
+    uint8_t der[EFW_CSR_MAX];
+    memset(der, 0xa5, sizeof(der));
+    TEE_Param csr[4] = {0};
+    csr[0].memref.buffer = der;
+    csr[0].memref.size = sizeof(der);
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_DEVICE_CSR, 6, csr) == TEE_ERROR_ACCESS_DENIED);
+    assert(!csr[0].memref.size);
+    for (size_t i = 0; i < sizeof(der); ++i)
+        assert(der[i] == 0xa5);
+    puts("PASS target enrollment gate denies DeviceID CSR without output");
     for (unsigned cmd = 1; cmd <= EFW_GET_EVIDENCE; ++cmd) {
         for (unsigned role = 1; role <= 2; ++role) {
             uint8_t buf[sizeof(struct identity)], digest[32] = {0};

@@ -11,15 +11,17 @@ make -s -C identity TA_SIGN_KEY="$PWD/ta.key" O="$PWD/obj" CROSS_COMPILE="$cross
     TA_DEV_KIT_DIR="$PWD/kit/export-ta_arm64"
 elf=obj/2cd310e8-1841-4915-b98c-a87e4794a2dd.elf
 "${cross}nm" "$elf" >symbols
-for symbol in DiceMainFlow identity_run read_locked_boot authorize_identity TA_InvokeCommandEntryPoint; do
+for symbol in DiceMainFlow identity_run read_locked_boot device_request authorize_enrollment authorize_identity TA_InvokeCommandEntryPoint; do
     grep " T $symbol$" symbols
 done
 if grep -E 'fixture|host_inputs|rockchip_otp_write|rpmb' symbols; then exit 1; fi
-"${cross}objdump" -d --disassemble=authorize_identity "$elf" >gate.asm
-cat gate.asm
-cp obj/*.ta symbols gate.asm "$1/"
+for gate in identity enrollment; do
+    "${cross}objdump" -d --disassemble="authorize_$gate" "$elf" >"$gate.asm"
+    cat "$gate.asm"
+    test "$(awk '/^[[:space:]]*[0-9a-f]+:/ {print $2}' "$gate.asm" | xargs)" = "52800000 d65f03c0"
+done
+cp identity.asm "$1/gate.asm"
+cp obj/*.ta symbols enrollment.asm "$1/"
 if [[ ${2:-} == early ]]; then
-    # Only the reviewed deny-all build is eligible for this lab image.
-    test "$(awk '/^[[:space:]]*[0-9a-f]+:/ {print $2}' gate.asm | xargs)" = "52800000 d65f03c0"
     cp obj/*.stripped.elf "$1/"
 fi

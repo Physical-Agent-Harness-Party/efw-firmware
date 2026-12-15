@@ -83,7 +83,7 @@ Keep the lab directory for those comparisons.
 The target's `/efw/bin/openssl` uses OpenSSL 3.5.10, the default provider
 and pkcs11-provider 1.3.0 via `/efw/etc/openssl.cnf`. The PKCS#11 module
 uses OP-TEE only. This lab TA always denies identity and signing requests.
-Expect `/efw/bin/efw-dice-denial` to confirm six denials and
+Expect `/efw/bin/efw-dice-denial` to confirm seven denials and
 `/efw/bin/efw-dice-status` to report the boot record and owner digest.
 No key or certificate is available for TLS in this build.
 
@@ -108,7 +108,7 @@ mapped vroot matched the offline image audit. The board booted OP-TEE
 4.11 and returned the expected locked boot record and owner digest twice.
 The early TA returned access denied with trusted application origin and
 zero output for both roles and both original commands. This installed
-build predates GET_EVIDENCE and checks four denials. OpenSSL loaded both providers
+build predates GET_EVIDENCE and GET_DEVICE_CSR and checks four denials. OpenSSL loaded both providers
 and the PKCS#11 URI loader. Neither role yielded a certificate or signing
 key. This check exercises the closed authorization path only. The owner
 digest is in the signed BL32 image. No OTP or RPMB provisioning was run.
@@ -396,8 +396,28 @@ its policy. The verifier must check the chain, role and boot identity.
 
 ### Trusted application contract
 
-`pkcs11/identity.h` defines a distinct identity TA UUID and three commands.
-All take a value input with the role in field A and zero in field B.
+`pkcs11/identity.h` defines the identity TA UUID and four commands.
+
+GET_DEVICE_CSR accepts only an output buffer for a DER PKCS#10 request
+(up to 2048 bytes). The TA chooses the P-256 DeviceID public key and
+subject and signs the request internally. A separate enrollment policy
+must authorize the request before a device certificate exists. Neither
+a caller-supplied subject nor arbitrary bytes to sign are accepted.
+
+With an enrollment-enabled TA, request and inspect the public CSR using
+
+```sh
+efw-dice-certs device csr > device.csr.der &&
+    openssl req -inform DER -in device.csr.der -verify -noout -subject
+```
+
+The CSR proves possession of the DeviceID key. The enrollment authority
+must independently establish which device and boot environment it trusts
+before issuing a CA certificate. The lab firmware denies this command.
+
+The other three commands take a value input with the role in field A and
+zero in field B.
+
 GET_IDENTITY takes one output buffer containing the 32-byte SHA-256 of the
 leaf DER, the 65-byte uncompressed P-256 public point and a sequence of
 two to eight length-prefixed DER certificates. The chain is leaf first,
@@ -435,8 +455,8 @@ invoke the session, an unbound image, or an invalid response stops the
 request before authorization. The client in Linux has no argument for
 boot measurements, owner or UDS.
 
-The offline TA denies all three commands. Enabling it requires HUK provenance,
-authenticated boot and verified enrollment. The identity core checks the
+The ARM64 TA denies all four commands. Enrollment requires HUK provenance
+and authenticated boot. Leaf operations also require verified enrollment. The identity core checks the
 expected fingerprint on each signature request.
 No command permits exporting private keys, CDIs or issuer handles.
 
@@ -451,7 +471,9 @@ The two environments have different trust inputs.
 
 * The host test generates a temporary UDS, a profile-shaped measurement
   record, a firmware owner key and an enrollment CA. It signs a DeviceID
-  CSR, validates attestation evidence and runs the OpenSSL tests with the
+  CSR obtained through the TA dispatcher and the certificate reader before
+  any device certificate exists. It validates attestation evidence and runs
+  the OpenSSL tests with the
   real Open-DICE-derived keys. Identity lookup, evidence retrieval and
   signing use the TA command dispatcher and its measurement client. A host
   test double stands in for the measurement PTA. This exercises the chain without claiming
@@ -460,7 +482,7 @@ The two environments have different trust inputs.
 * The ARM64 build uses the OP-TEE TA devkit, excludes the host inputs and
   links `identity/authorize.c`. Authorization always fails. The output in
   `output/dice-identity-*/` includes the signed TA, symbols and disassembly
-  of that decision. Its disposable signing key is destroyed with the
+  of both authorization decisions. Its disposable signing key is destroyed with the
   container. The TA is not packaged for deployment.
 
 ### Identity and evidence format
@@ -505,7 +527,7 @@ enrollment policy using a trusted clock.
 
 The installed runtime image reports the locked owner digest but keeps
 the identity TA closed. It predates the direct TA measurement client and
-the evidence command. The direct client checks the locked record but
+the evidence and CSR commands. The direct client checks the locked record but
 cannot authenticate its original sender. Before enabling the TA,
 authenticate the measurement sender and earlier boot stages, establish the HUK source
 and validate hardware isolation. Provide a trusted enrollment root, a

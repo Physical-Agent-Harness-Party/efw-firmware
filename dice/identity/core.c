@@ -31,7 +31,7 @@ static int key_name(mbedtls_pk_context *key, char name[54])
     return 1;
 }
 
-int device_request(const uint8_t uds[32], uint8_t csr[CERT_MAX], size_t *n)
+int device_request(const uint8_t uds[32], uint8_t csr[EFW_CSR_MAX], size_t *n)
 {
     mbedtls_x509write_csr req;
     mbedtls_pk_context key;
@@ -45,9 +45,9 @@ int device_request(const uint8_t uds[32], uint8_t csr[CERT_MAX], size_t *n)
     REQUIRE(!mbedtls_x509write_csr_set_subject_name(&req, name));
     mbedtls_x509write_csr_set_key(&req, &key);
     mbedtls_x509write_csr_set_md_alg(&req, MBEDTLS_MD_SHA256);
-    int len = mbedtls_x509write_csr_der(&req, csr, CERT_MAX, identity_random, NULL);
-    REQUIRE(len > 0 && len <= CERT_MAX);
-    memmove(csr, csr + CERT_MAX - len, len);
+    int len = mbedtls_x509write_csr_der(&req, csr, EFW_CSR_MAX, identity_random, NULL);
+    REQUIRE(len > 0 && len <= EFW_CSR_MAX);
+    memmove(csr, csr + EFW_CSR_MAX - len, len);
     *n = len;
     ok = 1;
 done:

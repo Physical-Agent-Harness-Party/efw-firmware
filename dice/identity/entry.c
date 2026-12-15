@@ -20,10 +20,40 @@ TEE_Result TA_OpenSessionEntryPoint(uint32_t types, TEE_Param p[4], void **sessi
     return types == 0 ? TEE_SUCCESS : TEE_ERROR_BAD_PARAMETERS;
 }
 
+/* Enrollment has no input parameters. Only the TA chooses the subject,
+ * public key and bytes signed by DeviceID. */
+static TEE_Result enrollment_request(uint32_t types, TEE_Param p[4])
+{
+    if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_OUTPUT, TEE_PARAM_TYPE_NONE,
+                                 TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE))
+        return TEE_ERROR_BAD_PARAMETERS;
+    struct inputs in = {0};
+    uint8_t der[EFW_CSR_MAX];
+    size_t capacity = p[0].memref.size, size = 0;
+    TEE_Result rc = TEE_ERROR_ACCESS_DENIED;
+    p[0].memref.size = 0;
+    if (!read_locked_boot(&in) || !authorize_enrollment(&in) ||
+        !device_request(in.uds, der, &size) || !size || size > sizeof(der))
+        goto done;
+    p[0].memref.size = size;
+    if (capacity < size || !p[0].memref.buffer) {
+        rc = TEE_ERROR_SHORT_BUFFER;
+        goto done;
+    }
+    memcpy(p[0].memref.buffer, der, size);
+    rc = TEE_SUCCESS;
+done:
+    DiceClearMemory(NULL, sizeof(in), &in);
+    DiceClearMemory(NULL, sizeof(der), der);
+    return rc;
+}
+
 TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t types,
                                       TEE_Param p[4])
 {
     (void)session;
+    if (cmd == EFW_GET_DEVICE_CSR)
+        return enrollment_request(types, p);
     if (cmd != EFW_GET_IDENTITY && cmd != EFW_SIGN_DIGEST && cmd != EFW_GET_EVIDENCE)
         return TEE_ERROR_NOT_SUPPORTED;
     int sign = cmd == EFW_SIGN_DIGEST;

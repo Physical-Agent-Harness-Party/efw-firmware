@@ -67,3 +67,27 @@ int get_evidence(unsigned role, const uint8_t fingerprint[32],
     *size = required;
     return 1;
 }
+
+int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size)
+{
+    TEE_Param p[4] = {0};
+    memset(der, 0xa5, EFW_CSR_MAX);
+    p[0].memref.buffer = der;
+    p[0].memref.size = EFW_CSR_MAX;
+    p[1].value.a = EFW_TLS;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_DEVICE_CSR, 0x16, p) == TEE_ERROR_BAD_PARAMETERS);
+    p[0].memref.size = 1;
+    TEE_Result rc = TA_InvokeCommandEntryPoint(NULL, EFW_GET_DEVICE_CSR, 6, p);
+    for (size_t i = 0; i < EFW_CSR_MAX; ++i)
+        assert(der[i] == 0xa5);
+    if (rc == TEE_ERROR_ACCESS_DENIED) {
+        assert(!p[0].memref.size);
+        *size = 0;
+        return 0;
+    }
+    assert(rc == TEE_ERROR_SHORT_BUFFER && p[0].memref.size > 1 && p[0].memref.size <= EFW_CSR_MAX);
+    p[0].memref.size = EFW_CSR_MAX;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_DEVICE_CSR, 6, p) == TEE_SUCCESS);
+    *size = p[0].memref.size;
+    return 1;
+}

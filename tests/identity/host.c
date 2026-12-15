@@ -20,6 +20,11 @@ static size_t read_file(const char *name, void *buf, size_t max)
     return ok ? n : 0;
 }
 
+int authorize_enrollment(struct inputs *in)
+{
+    return read_file("uds", in->uds, 32) == 32;
+}
+
 int authorize_identity(struct inputs *in)
 {
     static _Thread_local uint8_t device[CERT_MAX], root[CERT_MAX];
@@ -68,13 +73,6 @@ int main(int argc, char **argv)
 {
     if (argc != 2)
         return 2;
-    if (!strcmp(argv[1], "csr")) {
-        uint8_t uds[32], csr[CERT_MAX];
-        size_t n = 0;
-        int ok = read_file("uds", uds, sizeof(uds)) == 32 && device_request(uds, csr, &n);
-        DiceClearMemory(NULL, sizeof(uds), uds);
-        return !ok || fwrite(csr, 1, n, stdout) != n;
-    }
     struct result r;
     if (!execute(EFW_TLS, &r, NULL, NULL))
         return 1;

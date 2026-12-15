@@ -8,3 +8,10 @@ int authorize_identity(struct inputs *in)
     (void)in;
     return 0;
 }
+
+/* A valid boot record alone never authorizes a DeviceID request. */
+int authorize_enrollment(struct inputs *in)
+{
+    (void)in;
+    return 0;
+}

@@ -20,6 +20,18 @@ int main(void)
         TEEC_FinalizeContext(&ctx);
         goto fail;
     }
+    uint8_t der[EFW_CSR_MAX] = {0};
+    TEEC_Operation csr = {0};
+    csr.paramTypes = TEEC_PARAM_TYPES(TEEC_MEMREF_TEMP_OUTPUT, TEEC_NONE, TEEC_NONE, TEEC_NONE);
+    csr.params[0].tmpref = (TEEC_TempMemoryReference){der, sizeof(der)};
+    origin = 0;
+    rc = TEEC_InvokeCommand(&session, EFW_GET_DEVICE_CSR, &csr, &origin);
+    if (rc != TEEC_ERROR_ACCESS_DENIED || origin != TEEC_ORIGIN_TRUSTED_APP ||
+        csr.params[0].tmpref.size != 0) {
+        TEEC_CloseSession(&session);
+        TEEC_FinalizeContext(&ctx);
+        goto fail;
+    }
     for (unsigned role = EFW_TLS; role <= EFW_CHALLENGE; ++role) {
         for (unsigned cmd = EFW_GET_IDENTITY; cmd <= EFW_GET_EVIDENCE; ++cmd) {
             uint8_t fp[32] = {0}, digest[32] = {0}, buf[sizeof(struct identity)] = {0};
@@ -55,7 +67,7 @@ int main(void)
     }
     TEEC_CloseSession(&session);
     TEEC_FinalizeContext(&ctx);
-    puts("PASS identity TA denied all three operations for both roles");
+    puts("PASS identity TA denied enrollment and all three operations for both roles");
     return 0;
 fail:
     fprintf(stderr, "Unexpected identity TA response rc=%08x origin=%u\n", rc, origin);

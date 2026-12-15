@@ -140,6 +140,9 @@ if __name__ == "__main__":
         result = subprocess.run(["./certs", "tls", "leaf"], capture_output=True)
         assert result.returncode == 1 and not result.stdout
     Path("issuer.der").write_bytes(issuer)
+    for client in ("./absent-certs", "./certs"):
+        result = subprocess.run([client, "device", "csr"], capture_output=True)
+        assert result.returncode == 1 and not result.stdout
     result = subprocess.run(["./absent-certs", "tls", "leaf"], capture_output=True)
     assert result.returncode == 1 and not result.stdout
     print("PASS certificate export, malformed chain rejection and missing TA", flush=True)

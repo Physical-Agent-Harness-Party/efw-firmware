@@ -45,9 +45,10 @@ def verify(evidence, issuer, device, record, authority):
 
 
 def enroll():
-    csr = subprocess.check_output(["./evidence", "csr"])
+    csr = get("device", "csr")
     request = x509.load_der_x509_csr(csr)
-    assert request.is_signature_valid
+    assert request.is_signature_valid and not request.extensions
+    assert len(request.subject) == 1 and isinstance(request.public_key().curve, ec.SECP256R1)
     serial = request.subject.get_attributes_for_oid(x509.NameOID.SERIAL_NUMBER)[0].value
     assert len(serial) == 40 and len(bytes.fromhex(serial)) == 20
     Path("device.ext").write_text("basicConstraints=critical,CA:TRUE,pathlen:1\n"
@@ -83,12 +84,25 @@ record = struct.pack("<IIIIQ", 1, 1, 0, 0, 654483456) + os.urandom(192)
 Path("uds").write_bytes(os.urandom(32))
 Path("record").write_bytes(record)
 Path("authority").write_bytes(authority)
+assert not Path("device.der").exists()
+seed = Path("uds").read_bytes()
+for missing in (None, bytes(32), seed[:-1]):
+    if missing is None:
+        Path("uds").unlink()
+    else:
+        Path("uds").write_bytes(missing)
+    failed = subprocess.run(["./core-certs", "device", "csr"], capture_output=True)
+    assert failed.returncode == 1 and not failed.stdout
+Path("uds").write_bytes(seed)
 device = enroll()
+assert spki(x509.load_der_x509_csr(get("device", "csr"))) == spki(device)
+print("PASS DeviceID CSR before enrollment, signature, stable key and missing UDS rejection", flush=True)
 for fault in ("open", "invoke", "pending", "disabled", "reserved", "unbound", "oversize"):
     setting = "EFW_TEST_OPEN_FAIL" if fault == "open" else "EFW_TEST_STATUS"
-    failed = subprocess.run(["./core-certs", "tls", "leaf"], capture_output=True,
-                            env={**os.environ, setting: fault})
-    assert failed.returncode == 1 and not failed.stdout, fault
+    for args in (("tls", "leaf"), ("device", "csr")):
+        failed = subprocess.run(["./core-certs", *args], capture_output=True,
+                                env={**os.environ, setting: fault})
+        assert failed.returncode == 1 and not failed.stdout, fault
 print("PASS identity TA rejects measurement session, command, state and length failures", flush=True)
 evidence = subprocess.check_output(["./evidence", "cert"])
 assert evidence == subprocess.check_output(["./evidence", "cert"])
