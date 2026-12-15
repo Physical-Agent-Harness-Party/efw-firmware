@@ -10,6 +10,8 @@ EXPECTED = {
     "CFG_CORE_RESERVED_SHM": "y",
     "CFG_CORE_DYN_SHM": "y",
     "CFG_ARM64_core": "y",
+    "CFG_EARLY_CONSOLE": "y",
+    "CFG_WITH_SOFTWARE_PRNG": "y",
     "CFG_SYSTEM_PTA": "y",
     "CFG_ROCKCHIP_OTP": "y",
     "CFG_RK_SECURE_BOOT": "n",
@@ -24,10 +26,10 @@ EXPECTED = {
 
 def validate(config, symbols, link_map, policy="huk-only"):
     expected_options = EXPECTED.copy()
-    required = ["tee_otp_get_hw_unique_key"]
+    required = ["tee_otp_get_hw_unique_key", "plat_init_soft_prng", "platform_secure_ddr_region"]
     if policy == "readonly":
         expected_options.update(CFG_CORE_DYN_SHM="n", CFG_EXTERNAL_DT="n")
-        required.append("rockchip_otp_read_secure")
+        required.extend(("rockchip_otp_read_secure", "efw_measure_smc"))
         for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk"):
             if name in symbols or name in link_map:
                 raise ValueError("Unexpected OTP provisioning code " + name)

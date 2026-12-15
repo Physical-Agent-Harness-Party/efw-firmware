@@ -25,8 +25,8 @@ def check(value, message):
         raise ValueError(message)
 
 
-OS_REV = "c2b0684fcd89929976a8726e6e3af922b48dd2c7"
-OS_ARCHIVE = "optee-os-4.9.0.tar.gz"
+OS_REV = "f54190f22611dd5ad5d22546fd4209aa100f56bd"
+OS_ARCHIVE = "optee-os-4.11.0.tar.gz"
 
 
 def fetch(cache, name, url, expected):
@@ -46,7 +46,7 @@ def build(base=None, pin=None):
     fetch(cache, ARCHIVE, "https://codeload.github.com/OP-TEE/optee_client/tar.gz/refs/tags/4.0.0",
           "bcdac9c3a9f2e93c64d114667cc6d1feddf9f978992cdc2d59745885f9bd8fbe")
     fetch(cache, OS_ARCHIVE, "https://codeload.github.com/OP-TEE/optee_os/tar.gz/" + OS_REV,
-          "745d166b6ac45e862c4a179c613d73a0b7c81270cb175dcbdfee6ae711515a56")
+          "654e430edd7d231fb673a4f2984449af45bc54b16c4652d49137c735b34eaa56")
     cmd = ["docker", "build", "-t", IMAGE]
     for var in ("http_proxy", "https_proxy", "no_proxy", "all_proxy"):
         cmd.extend(["--build-arg", var])
@@ -66,21 +66,24 @@ def build(base=None, pin=None):
                    "--user", f"{os.getuid()}:{os.getgid()}",
                    "-v", f"{src}:/probe:ro", "-v", f"{work}:/work/tmp",
                    "-e", "TMPDIR=/work/tmp"]
-        subprocess.run(runtime + ["-v", f"{ROOT}/sdk:/work/sdk:ro",
+        refs = [] if base is None else ["-v", f"{base}:/base:ro",
+                                       "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro"]
+        subprocess.run(runtime + refs + ["-v", f"{ROOT}/sdk:/work/sdk:ro",
                                   "-v", f"{cache}:/work/cache:ro",
                                   IMAGE, "/probe/build.sh", "/work/tmp/out",
-                                  "readonly" if base is not None else "huk-only"], check=True)
+                                  "readonly" if base is not None else "huk-only", pin or ""], check=True)
         if base is not None:
             subprocess.run(runtime + ["-v", f"{base}:/base:ro", "-v", f"{boot}:/boot-lab:ro",
                                       "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
                                       IMAGE, "python3", "-I", "/probe/firmware.py", pin], check=True)
         if base is None:
             dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
-        for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy", "otp-policy.asm"):
+        for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy", "otp-policy.asm", "platform.asm"):
             path = dest / name
             path.parent.mkdir(exist_ok=True)
             shutil.copy(Path(work) / "out" / name, path)
         if base is not None:
+            shutil.copyfile(Path(work) / "out/expected.bin", dest / "expected.bin")
             shutil.copyfile(Path(work) / "out/uboot.itb", base / "inputs/uboot.itb")
             return dest
         print("Lab BL32 only. First use may permanently provision a blank HUK. Do not flash.")

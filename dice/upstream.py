@@ -16,6 +16,17 @@ if sys.argv[1:] == ["readonly"]:
     start = text.index("	if (res != TEE_ERROR_NO_DATA)")
     end = text.index("\nout:", start)
     platform.write_text(text[:start] + text[end:])
+    fast = Path("core/arch/arm/tee/entry_fast.c")
+    text = fast.read_text()
+    anchor = "void __tee_entry_fast(struct thread_smc_args *args)\n{\n\tswitch (args->a0) {"
+    if text.count(anchor) != 1:
+        raise ValueError("Unexpected fast call entry")
+    fast.write_text(text.replace(anchor, """#include "measure.h"
+void efw_measure_smc(struct thread_smc_args *args);
+""" + anchor + """
+	case EFW_SMC:
+		efw_measure_smc(args);
+		break;"""))
     sys.exit(0)
 if sys.argv[1:] != ["huk-only"]:
     raise SystemExit("Unknown OTP policy")

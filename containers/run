@@ -48,7 +48,7 @@ if [[ ${1:-} == generation/fw-build && " $* " == *" --development "* ]]; then
     # Only these small inputs receive job limits and keyless build hooks.
     inputs=(u-boot/make.sh buildroot/package/Makefile.in device/rockchip/common/{scripts,build-hooks})
     if [[ " $* " == *" --dice-uboot "* ]]; then
-        inputs+=(u-boot/arch/arm/mach-rockchip/{param,board}.c u-boot/lib/optee_clientApi/OpteeClientRPC.c)
+        inputs+=(u-boot/arch/arm/mach-rockchip/{param,board,fit}.c u-boot/arch/arm/lib/bootm.c u-boot/lib/optee_clientApi/OpteeClientRPC.c)
     fi
     for rel in "${inputs[@]}"; do
         [[ $(realpath -e "$dev/$rel") == "$dev/$rel" ]] || exit 1

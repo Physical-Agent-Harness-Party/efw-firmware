@@ -1,7 +1,7 @@
 # RK3588 upstream OP-TEE lab build
 
 Run `./efw setup` followed by `./efw dice probe-build` on the Linux builder.
-This downloads and checks the pinned [OP-TEE OS 4.9.0 source](https://github.com/OP-TEE/optee_os/tree/c2b0684fcd89929976a8726e6e3af922b48dd2c7)
+This downloads and checks the pinned [OP-TEE OS 4.11.0 source](https://github.com/OP-TEE/optee_os/tree/f54190f22611dd5ad5d22546fd4209aa100f56bd)
 and OP-TEE client 4.0.0. The container builds BL32, its matching TA devkit,
 the diagnostic TA, a static client and a restricted supplicant. Each build
 generates a temporary TA signing key in container RAM. Keep the matching
@@ -45,7 +45,7 @@ The boot-test image retains the existing SPL, BL31, recovery and
 Linux payloads. The matching probe and TA stay beside the lab bundle in
 `output/dice-firmware-*/`. See `boot/build.log` and `boot/uboot.asm` there.
 The lab build uses the existing U-Boot output tree. Both lab and regular
-profile 06 builds clean U-Boot before compilation. The three lab source
+profile 06 builds clean U-Boot before compilation. The five lab source
 overrides exist only on temporary container mounts.
 
 The upstream port does not publish the vendor TOS memory record. The lab
@@ -145,21 +145,46 @@ A versus B, and valid signatures only for the correct challenge.
 A second board with identical firmware is required for cross-chip comparison.
 Neither repeatability nor 32 output bytes prove provenance or entropy.
 
-## Boot integration decision
+## Offline measurement experiment
 
-The stock U-Boot loader expects a userta partition absent from profile 06.
-For a later experiment, embed the signed TA in verified U-Boot and supply
-it through the existing OP-TEE v2 loader interface. Check the two 2 MiB FIT
-slots and update the offline package verifier together with that change.
-Measure the final authenticated kernel, selected DTB, resource and ramdisk,
-including verity parameters from signed init. The current rollback index
-is zero. A signed security version and verifier policy are needed.
+The 4.11 build includes upstream fixes for [DDR region programming](https://github.com/OP-TEE/optee_os/commit/95106bfaf88f441fb293a14637cd78b78a0b6c83)
+and [hardware seeding of the software PRNG](https://github.com/OP-TEE/optee_os/commit/5c938a17a671f3d2803b0117c7c460124e0595c9).
+Inspect `platform.asm` for both routines. The earlier board results above
+apply only to the 4.9 image.
 
-A restartable TA flag alone cannot enforce a once-per-boot lock. Require a
-secure-world boot-phase boundary that closes before Linux, rejects late
-initialization even after TA unload or crash, and denies normal credentials
-in recovery. If the port cannot supply this guarantee, do not ship this
-design as measured boot. Reevaluate secure-world integration separately.
+For the read-only firmware build, `measure.py` checks the pinned owner
+bundle and verifies the root filesystem against the initramfs. It embeds
+the following 216-byte reference in BL32 and saves it as `expected.bin`.
+The owner signature covers BL32 in the signed firmware.
+
+| Byte offset | Content |
+| --- | --- |
+| 0 | Four little-endian 32-bit integers for format 1, normal mode 1, lab SVN 0 and reserved 0 |
+| 16 | Little-endian 64-bit verity hash offset in bytes |
+| 24 | 32-byte verity root |
+| 56 | SHA-256 digests of kernel, FIT FDT, ramdisk, resource and selected panel DTB in that order |
+
+U-Boot hashes the verified FIT payloads and the selected resource DTB
+through its FDT total size, before runtime fixups. The reference pins the
+800×1280 panel entry with SARADC channel 7 value 2880. A different panel
+requires a new build. The ramdisk digest binds the verity parameters.
+At the real ARM64 Linux jump, the verified normal boot sends ten ordered
+16-byte chunks and a final zero block via SMC `0xb200ef01`. Recovery,
+an unverified FIT or an unknown mode on this path sends a disable request.
+U-Boot halts on rejection or return from the committed kernel.
+
+The OP-TEE core serializes updates and rejects changes once locked or
+disabled. A malformed pending request disables the record. The read-only
+PTA `324f78c7-72eb-4bb1-8227-909452db6711` accepts command 0 with a value
+output and a memory output. The first value is 0 pending, 1 locked or 2
+disabled. Only locked returns the reference bytes.
+
+This experiment has no signing command. Matching public digests alone
+cannot establish who sent them. Before authorizing keys, verify all paths
+to untrusted execution, including alternate boot and fastboot, prevent
+late initialization after a secure-world restart, and validate the
+hardware isolation and entropy source. The lab SVN provides no rollback
+protection. A signed security version and verifier policy are still needed.
 
 Only after those gates should the lab CA certify a DeviceID, with a measured
 Open-DICE issuer and separate non-CA TLS and challenge keys. The future

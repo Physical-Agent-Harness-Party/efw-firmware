@@ -4,6 +4,7 @@ import tarfile
 from hashlib import sha256
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -114,6 +115,7 @@ class UpstreamPolicy(unittest.TestCase):
         from dice.check import EXPECTED, validate
         config = "\n".join(k + "=" + v for k, v in EXPECTED.items())
         symbols = "00 T tee_otp_get_hw_unique_key\n01 T rockchip_otp_write_secure"
+        symbols += "\n02 T plat_init_soft_prng\n03 T platform_secure_ddr_region"
         linked = "platform_rk3588.o"
         validate(config, symbols, linked)
         for key in ("CFG_RK_SECURE_BOOT", "CFG_RPMB_FS", "CFG_RPMB_WRITE_KEY"):
@@ -130,8 +132,13 @@ class UpstreamPolicy(unittest.TestCase):
         opts = dict(EXPECTED, CFG_CORE_DYN_SHM="n", CFG_EXTERNAL_DT="n")
         config = "\n".join(k + "=" + v for k, v in opts.items())
         symbols = "00 T tee_otp_get_hw_unique_key\n01 T rockchip_otp_read_secure"
+        symbols += "\n02 T plat_init_soft_prng\n03 T platform_secure_ddr_region"
+        symbols += "\n04 T efw_measure_smc"
         linked = "platform_rk3588.o"
         validate(config, symbols, linked, "readonly")
+        for name in ("efw_measure_smc", "plat_init_soft_prng", "platform_secure_ddr_region"):
+            with self.assertRaisesRegex(ValueError, "Missing strong symbol"):
+                validate(config, symbols.replace(name, "absent"), linked, "readonly")
         for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk"):
             with self.assertRaisesRegex(ValueError, "provisioning"):
                 validate(config, symbols + "\n02 T " + name, linked, "readonly")
@@ -172,3 +179,31 @@ class BootTests(unittest.TestCase):
             subprocess.run(["cc", "-Wall", "-Werror", "-I", tmp,
                             Path(__file__).with_name("dice-shm.c"), "-o", exe], check=True)
             subprocess.run([exe], check=True, capture_output=True)
+
+    def test_measurement_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for header in ("optee_include/OpteeClientRPC.h", "optee_include/teesmc.h",
+                           "u-boot/sha256.h"):
+                path = Path(tmp) / header
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+            exe = Path(tmp) / "measure"
+            subprocess.run(["cc", "-Wall", "-Werror", "-I", tmp,
+                            Path(__file__).with_name("dice-measure.c"), "-o", exe], check=True)
+            subprocess.run([exe], check=True, capture_output=True)
+
+    def test_selected_dtb(self):
+        from dice.measure import selected_dtb, PANEL
+        data = bytearray(512 * 5)
+        struct.pack_into("<4s4xBBBxI", data, 0, b"RSCE", 1, 1, 1, 2)
+        for i, name in enumerate((b"rk-kernel.dtb", PANEL), 1):
+            struct.pack_into("<4s220s36xII", data, i * 512, b"ENTR", name, i + 2, 128)
+            struct.pack_into(">IIB", data, (i + 2) * 512, 0xd00dfeed, 80, i)
+        self.assertEqual(selected_dtb(data), data[2048:2128])
+        for offset, value in ((0, b"X"), (12, b"\xff"), (516, PANEL), (1028, b"X"),
+                              (1284, b"\x01"), (1288, b"\xff\xff"), (2048, b"X"),
+                              (2055, b"\xff")):
+            bad = data.copy()
+            bad[offset:offset + len(value)] = value
+            with self.assertRaises(ValueError):
+                selected_dtb(bad)
