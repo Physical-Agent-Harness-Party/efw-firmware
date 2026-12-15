@@ -36,6 +36,8 @@ docker info
 
 ## 2. 日常开发
 
+直接修改 `sdk/development/` 下的源码。日常编译复用这份 SDK 和中间产物，无需每次复制整个目录。容器通过临时挂载限制部分脚本的并行度，磁盘上的原脚本保持不变。
+
 ```sh
 ./efw build --configure-only
 ./efw build -j 16
@@ -90,4 +92,12 @@ git status --short
 git diff -- patches overlay manifest
 ```
 
-默认预览，只有 `--write` 会写入。对清单外的源码，预览和写入时都要指定 `--include u-boot/include/my_board.h`，多个路径重复传参。自行审核新增文件和补丁。所有命令均不会推送 Git、烧录开发板、写入 OTP 或 RPMB。
+默认预览，只有 `--write` 会写入。对清单外的源码，预览和写入时都要指定 `--include u-boot/include/my_board.h`，多个路径重复传参。自行审核新增文件和补丁。本页的构建和导出命令不会推送 Git、烧录开发板或写入 OTP、RPMB。
+
+## 5. 开发板测试与 DICE
+
+普通固件的烧录和回读校验见[远程开发板测试](local-development.md#test-on-the-windows-host)。刷机前请先备份数据。普通 06 固件会替换板上现有的 DICE 运行环境。
+
+开发板 `49bb4dccb88f6d4d` 已完成 HUK 初始化，**不要重复写入**。在原测试主机上保留配套的公开证书和固件测量记录后，可直接运行 `python3 -B tests/dice_hil.py`，验证挑战签名和 TLS 1.3 双向认证。测试依赖、证书有效期和结果见[实板测试记录](../dice/README.md#physical-dice-test-on-2026-12-15)。
+
+如需重新构建 [DICE 实验固件](../dice/README.md#read-only-otp-boot-test)，先完成第 2 步。签名和验证时必须显式传入实验构建输出的 `--bundle` 和 `--manifest-sha256`，否则默认选择最近一次成功的普通 06 构建。

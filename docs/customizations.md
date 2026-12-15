@@ -28,4 +28,12 @@ userdata, misc and OEM payloads. Back up data before a full update.
 
 The trust chain starts at the installed SPL. There is no BootROM trust
 anchor or rollback protection in this profile. Root integrity does not imply
-confidentiality or cover writable partitions. Never program OTP or eMMC RPMB.
+confidentiality or cover writable partitions. Keep OTP and eMMC RPMB unchanged during normal builds and updates.
+
+## Optional DICE firmware
+
+[The DICE lab build](../dice/README.md) starts from a verified profile 06
+bundle and creates a separate signing bundle with upstream OP-TEE. The
+base build measures boot. The opt-in identity runtime lets OpenSSL request
+signatures through PKCS#11 after enrollment. The original profile 06
+bundle and its default signing selection stay unchanged.

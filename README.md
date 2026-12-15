@@ -1,58 +1,79 @@
-# ATK-DLRK3588 firmware customizations
+# ATK-DLRK3588 firmware
 
-Start with [统一入口与离线签名](docs/efw.md) for host prerequisites and SDK setup.
+Build Linux 6.1 firmware for the 正点原子 ATK-DLRK3588, sign it with your
+own key, and test it on a USB-connected board. The Linux host handles
+development and builds. A Windows workstation can provide remote access
+to the board over ADB and UART.
+
+This repository tracks patches and additional files against the
+[2026-04-17 vendor SDK](manifest/archive.json). Obtain the matching archive
+from ATK. The SDK, toolchains, signing keys and firmware images stay local.
+
+**[中文上手指南](docs/efw.md)** · [Linux setup and board testing](docs/local-development.md) · [Offline signing](signing/README.md) · [DICE and OpenSSL](dice/README.md)
+
+## Build your first image
+
+Use an x86-64 Linux host with Docker, Python 3.9+ and about 250 GiB free.
+Check the [host prerequisites](docs/efw.md#1-初始化) before running these
+commands from the repository root. Set `ARCHIVE` to the vendor tarball path.
 
 ```sh
-./efw setup --archive "$ARCHIVE"    # once, or use --sdk-url "$SDK_URL"
-./efw build -j 4                    # profile 06 in place
-./efw export-signing                # hand off to an offline signer
-# Alternatively sign a trusted build locally with your own test key
-./efw sign --key "$KEY" --cert "$CERT" --out output/signed-01
-./efw verify --cert "$CERT" --image output/signed-01/update.img
-./efw export                        # preview SDK changes for Git
+./efw setup --archive "$ARCHIVE"
+./efw build -j 4
 ```
 
-See [local container builds and remote board tests](docs/local-development.md)
-for the Linux development workflow and [SDK changes](docs/customizations.md)
-for the differences between profiles 01 and 06.
+Setup verifies the archive, prepares the pristine and patched SDK trees,
+downloads the pinned Buildroot dependencies and builds the container images.
+For a direct HTTPS download, use `./efw setup --sdk-url "$SDK_URL"` instead.
 
-This is a source delta against ATK's 2026-04-17 RK3588 Linux 6.1 SDK,
-not a mirror of the SDK. Bring your own copy of the pinned vendor archive.
-Keep persistent local data in the Git-ignored directories `sdk/`, `cache/`,
-`output/` and `logs/`. Reserve `$TMPDIR` for temporary files. Use a new
-destination when preparing or replaying an SDK.
+| Build | Command | Output under `output/` |
+| --- | --- | --- |
+| Verified boot, default profile 06 | `./efw build -j 4` | `build-06-*/profile-06/owner/` signing bundle |
+| Stock unsigned profile 01 | `./efw build --profile 01` | `build-01-*/stock-01/update.img` |
+| DICE lab variant of profile 06 | `./efw dice firmware` | Separate lab signing bundle, measurement only by default |
 
-1. **Prepare** the local SDK trees with [the setup guide](docs/local-development.md).
-   Keep the pristine tree for profile `01`; use the reconstructed tree for `06`.
-2. **Build** with [`generation/fw-build`](generation/README.md) (see `--help`). Profile `01` is the
-   vendor unsigned workflow. Profile `06` is the verified-boot workflow:
-   its handoff to the owner is a signing bundle, not a flashable release.
-   Keep production keys on the independent signing host.
-3. **Sign and verify** the profile `06` bundle using the [owner tool](signing/README.md)
-   on a trusted signing host. Authenticate the bundle and its executable tools
-   independently before exposing a signing key. A checksum distributed with
-   a bundle is useful for transfer integrity, not signer authorization.
+## Sign profile 06
 
-For daily development, edit `sdk/development/`, build with `--development`,
-then run `python3 scripts/delta.py` to preview the source changes for Git.
-Only `--write` exports them. For offline signing, transfer the standalone
-`efw-sign` launcher, its Docker image and the authenticated owner bundle.
-The signing host can generate its own OpenSSL key without an SDK checkout.
+Choose one signing workflow. Check the selected bundle and manifest digest
+first. A failed build leaves the previous successful profile 06 selection
+in place. DICE builds require [explicit bundle selection](dice/README.md#bind-an-owner-public-key).
 
-To obtain the four additional Buildroot downloads independently of any existing
-SDK, run `bash release/fetch-verified-downloads.sh /path/to/new-cache`
-and pass that directory as `--download-cache` to the profile `06` build.
+**Local testing.** [Generate a test key and certificate](signing/README.md#sign-with-your-own-key),
+set `KEY` and `CERT` to their paths, and choose a new output directory.
 
-The verified profile starts its trust chain at the installed SPL. Packaged
-U-Boot and SPL must contain the matching owner's public verification material.
-The read-only SquashFS root is authenticated through dm-verity parameters
-embedded in the signed normal initramfs. Nothing in this workflow establishes
-a BootROM trust anchor or anti-rollback policy. Do not program OTP or eMMC RPMB.
+```sh
+./efw sign --key "$KEY" --cert "$CERT" --out output/signed-01
+./efw verify --cert "$CERT" --image output/signed-01/update.img
+```
 
-The vendor archive, download caches, cross-compilers, built bundles, flash
-images and private keys are not distributed through this repository.
+**Offline signing.** Run `./efw export-signing` and transfer the printed
+handoff directory to the [signing host](signing/README.md#receiving-an-exported-signing-package).
+Send both digests through an independent trusted channel. The signer needs
+no SDK checkout. Authenticate the bundle and executable tools before
+using a private key.
 
-GitHub's source-check workflow exercises the lightweight tests without
-downloading the vendor SDK. It is not a firmware build or a hardware test.
-Full release acceptance needs the separately supplied pinned SDK, a supported
-Linux build host, and disposable signing keys on the test signing host.
+Profile 06 relies on the installed SPL to verify the boot chain. The signed
+initramfs authenticates the read-only SquashFS root through dm-verity.
+BootROM enforcement and rollback protection remain outside this profile.
+Routine builds and board tests require no OTP or RPMB programming.
+
+## Develop and test
+
+Edit `sdk/development/` and repeat `./efw build` to reuse intermediate
+outputs. Keep `sdk/pristine/` unchanged. Git ignores both trees, so export
+source changes before committing them.
+
+```sh
+./efw export           # Preview the SDK changes
+./efw export --write   # Update tracked patches, overlays and manifests
+git status --short
+git diff -- patches overlay manifest
+```
+
+- [SDK changes](docs/customizations.md) explains how profile 06 differs from stock.
+- [SDK preparation](docs/preparation.md) and [clean release builds](generation/README.md) cover reproducible rebuilds.
+- [Remote board tests](docs/local-development.md#test-on-the-windows-host) cover flashing and independent readback. Back up board data before updating.
+- [DICE hardware results](dice/README.md#physical-dice-test-on-2026-12-15) cover OpenSSL challenge signing and TLS 1.3 client authentication across a warm reboot.
+
+GitHub runs lightweight source checks. Full firmware builds require the
+vendor SDK. Hardware tests also require the board and the matching test artifacts.

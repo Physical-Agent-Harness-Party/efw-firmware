@@ -1,6 +1,8 @@
 # Build one ATK-DLRK3588 profile in a private workspace
 
-For daily builds, use [in-place development](../docs/local-development.md#edit-build-and-test).
+For daily builds, run `./efw build -j 4` from the repository root after
+[setup](../README.md#build-your-first-image). See [in-place development](../docs/local-development.md#edit-build-and-test)
+for the underlying container command.
 This mode keeps intermediate files in `sdk/development` and applies job
 limits and hooks to container-only copies of the affected scripts.
 

@@ -23,11 +23,32 @@ by Git. Back up important work independently.
 The migrated SDK was reconstructed offline from the WSL vendor metadata
 and download cache. It passed the pristine and customized inventory checks.
 Only preparation from the release archive checks the compressed archive.
-The lab bundle is in `output/profile-06/owner/`. The tested `update.img`
-and its public certificate `lab.crt` are alongside it. Keep private signing
+The original migration test used `output/profile-06/owner/` with
+`update.img` and `lab.crt` alongside it. Current `./efw build` runs print a
+new bundle path under `output/build-06-*/`. Keep private signing
 keys on a separate signing host. The builder can access all of `output/`.
 
 ## Set up a fresh clone
+
+Set `ARCHIVE` to the [pinned vendor archive](../manifest/archive.json).
+For daily development, use the wrapper from the repository root.
+
+```sh
+./efw setup --archive "$ARCHIVE"
+./efw build -j 4
+./efw export
+```
+
+The last command previews changes. Use `./efw export --write` after review.
+See [signing and verification](../README.md#sign-profile-06) for the
+next step. For the enrolled board, [run the DICE test](../dice/README.md#physical-dice-test-on-2026-12-15)
+without reflashing. A stock or standard profile 06 update replaces the lab runtime.
+
+### Manual setup for troubleshooting
+
+The commands below cover the build environment and SDK preparation.
+Skip them after successful wrapper setup. Use `./efw setup` to prepare
+the standalone signing image as well.
 
 Skip the archive and download steps if the directories already exist.
 Use an existing host `TMPDIR`. The runner forwards the four lowercase proxy
@@ -61,7 +82,8 @@ using the project directories. Leave it unset for the commands below.
 ## Edit, build and test
 
 Edit source in `sdk/development`. Keep vendor Git revisions and indexes
-unchanged. This example builds in place and saves the log and unsigned
+unchanged. For daily builds, run `./efw build -j 4`. The lower-level
+example below builds in place and saves the log and unsigned
 bundle in a **new** result directory. Change `dev-01` on the next run.
 The SDK and its intermediate outputs stay in the same place across runs.
 

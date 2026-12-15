@@ -1,16 +1,25 @@
-# RK3588 upstream OP-TEE lab build
+# Hardware-backed DICE and OpenSSL on RK3588
 
-Run `./efw setup` followed by `./efw dice probe-build` on the Linux builder.
-This downloads and checks the pinned [OP-TEE OS 4.11.0 source](https://github.com/OP-TEE/optee_os/tree/f54190f22611dd5ad5d22546fd4209aa100f56bd)
-and OP-TEE client 4.0.0. The container builds BL32, its matching TA devkit,
-the diagnostic TA, a static client and a restricted supplicant. Each build
-generates a temporary TA signing key in container RAM. Keep the matching
-TA and BL32 together. Rebuilding creates a different TA signing identity.
+The lab firmware derives a stable DeviceID from the board's hardware
+unique key (HUK). Applications use separate TLS and challenge keys through
+OpenSSL and PKCS#11. Private keys stay inside OP-TEE.
 
-The ignored `output/dice-probe-*/` contains `tee-raw.bin`, `conf.mk`,
-`segments.txt`, `otp-policy`, `otp-policy.asm`, `optee_armtz/`, `probe` and `supplicant`. None is
-automatically included in profile 06 or the signing handoff. Building does
-not invoke any device command.
+**Board `49bb4dccb88f6d4d` is already provisioned.** Leave its HUK intact.
+The installed lab image has no OTP writer. It assumes trusted early boot
+firmware. BootROM enforcement and hardware isolation remain unverified.
+
+## Choose a workflow
+
+| Goal | Start here |
+| --- | --- |
+| Use the enrolled board | [OpenSSL commands](#application-usage-on-the-enrolled-board) and [TLS peer verification](#verify-a-connected-tls-client) |
+| Repeat the hardware test | [Pinned build, results and limitations](#physical-dice-test-on-2026-12-15) |
+| Build lab firmware | [Prepare a profile 06 bundle](../README.md#build-your-first-image), then [build read-only firmware](#read-only-otp-boot-test) |
+| Enable identity in a controlled lab | [Bind the owner and CA](#include-the-read-only-identity-runtime), [issue a DeviceID certificate](#issue-a-deviceid-certificate-offline), then [install it](#install-the-public-deviceid-certificate) |
+| Test without a board | [Open-DICE identity tests](#open-dice-identity-test) and [OpenSSL interoperability](#openssl-application-interface) |
+
+The standalone probe and temporary factory firmware can write OTP.
+Neither is needed for application development or the hardware regression test.
 
 ## Physical DICE test on 2026-12-15
 
@@ -86,9 +95,10 @@ in BL32. The owner bundle includes that same framed record under
 The offline signer checks both copies against the owner's certificate.
 Run `./efw setup` to refresh older signing images before signing or export.
 Without this option the firmware remains a measurement-only experiment.
-The existing 4.11 hardware results below apply to that unbound variant.
+The [earlier measurement test](#read-only-measurement-test-on-2026-12-15) used that unbound variant.
 
-For offline testing only, use the printed lab bundle and pin with the usual
+Set `LAB` to the printed lab owner directory, `PIN` to its authenticated
+manifest digest and `OUT` to a new directory. Use the usual
 [owner signing workflow](../signing/README.md).
 
 ```sh
@@ -137,6 +147,14 @@ There is no software key fallback. A substituted bootloader or secure
 world invalidates this development trust model. Never treat these lab
 credentials as production proof of secure boot.
 
+For a board with an existing HUK, build the enabled variant with the
+public enrollment root and the authenticated firmware owner digest.
+
+```sh
+./efw dice firmware --identity-runtime --lab-identity \
+    --owner-spki-sha512 "$OWNER_SPKI_SHA512" --enrollment-ca enrollment-ca.der
+```
+
 Use the printed lab bundle and pin with the same signing and verification
 commands above. For an additional offline check, set `LAB_NAME` to the
 printed lab directory name (for example, `dice-firmware-abcdefgh`).
@@ -159,15 +177,19 @@ Keep the lab directory for those comparisons.
 
 The target's `/efw/bin/openssl` uses OpenSSL 3.5.10, the default provider
 and pkcs11-provider 1.3.0 via `/efw/etc/openssl.cnf`. The PKCS#11 module
-uses OP-TEE only. This lab TA always denies identity and signing requests.
-Expect `/efw/bin/efw-dice-denial` to confirm seven denials and
+uses OP-TEE only. Without `--lab-identity`, the TA denies credential
+requests even with a configured CA. In that configuration, expect
+`/efw/bin/efw-dice-denial` to confirm seven denials and
 `/efw/bin/efw-dice-status` to report the boot record and owner digest.
-No TLS leaf or private key is available in this build.
+With `--lab-identity`, follow the [enrollment steps](#issue-a-deviceid-certificate-offline).
 
-### Repeat the runtime board check
+### Historical runtime checks
 
-Run `./efw dice runtime-test` with the test board connected to the Windows
-host in normal ADB mode. This reads the installed image on serial
+These checks target older images that denied signing. For the enrolled
+board, use [the hardware test](#physical-dice-test-on-2026-12-15).
+
+Use `./efw dice runtime-test` only with the matching image and the board
+connected to the Windows host in normal ADB mode. This reads the installed image on serial
 `49bb4dccb88f6d4d` and never invokes the updater. The default command
 checks the enrollment-aware image below. Rebuilding changes the image
 and requires fresh review and pins, even with the same signing key.
@@ -241,7 +263,8 @@ memory range before continuing. This replaces vendor TA startup calls.
 The lab OP-TEE RPC handler rejects RPMB requests. These checks do not
 establish hardware DDR protection or authenticate the running BL32.
 
-This exercises packaging and signatures only. No DICE identity is issued.
+The default measurement-only image exercises packaging and signatures
+without issuing an identity.
 
 ## Temporary factory firmware
 
@@ -270,6 +293,13 @@ identity persistence across boots before relying on the result.
 The boot-key hash, secure boot enable bits and eMMC RPMB are out of scope.
 
 ## Standalone probe only — irreversible first-use behavior
+
+**Do not boot this standalone BL32 on the development board.** For a
+build-only inspection after setup, run `./efw dice probe-build`. This
+uses the pinned [OP-TEE OS 4.11.0 source](https://github.com/OP-TEE/optee_os/tree/f54190f22611dd5ad5d22546fd4209aa100f56bd)
+and OP-TEE client 4.0.0. The container generates a temporary TA signing
+key in RAM. Keep the matching BL32, TA, client and supplicant together
+in `output/dice-probe-*/`. Building alone never contacts the board.
 
 Running the separate `probe-build` BL32 can permanently provision an empty HUK field, including
 during initialization before a test command. The upstream RK3588 code
@@ -503,10 +533,19 @@ The 4.11 measurement image lacks the identity TA and the OpenSSL command.
 The module exposes no token when either leaf is unavailable. The reader
 exits with an error in that case.
 
-### Application usage once provisioned
+### Application usage on the enrolled board
 
-Load the default and PKCS#11 providers together. Adapt both module paths
-to the installed files, and point `OPENSSL_CONF` at this configuration.
+Run the following in a board shell. Use the packaged OpenSSL and check
+that both the default and PKCS#11 providers are active.
+
+```sh
+export PATH="/efw/bin:$PATH"
+export OPENSSL_CONF=/efw/etc/openssl.cnf
+openssl list -providers
+```
+
+For a separate installation, adjust both module paths in this example
+and point `OPENSSL_CONF` at the resulting file.
 
 ```ini
 openssl_conf = init
@@ -527,7 +566,8 @@ activate = 1
 ```
 
 Use the TLS identity for client authentication. Supply an independently
-trusted CA for the server.
+trusted CA for the server. Set `HOST` to its DNS name and ensure the board
+clock is correct before validating certificates.
 
 ```sh
 set -e
@@ -668,9 +708,10 @@ invoke the session, an unbound image, or an invalid response stops the
 request before authorization. The client in Linux has no argument for
 boot measurements, owner or UDS.
 
-The ARM64 TA denies the four credential commands. Enrollment requires HUK provenance
-and authenticated boot. Leaf operations also require verified enrollment. The identity core checks the
-expected fingerprint on each signature request.
+The default ARM64 TA denies all four credential commands. The opt-in lab
+TA requires a locked, owner-bound normal boot for enrollment and a valid
+DeviceID certificate for leaf operations. It checks the expected leaf
+fingerprint on every signature request.
 No command permits exporting private keys, CDIs or issuer handles.
 
 ## Open-DICE identity test

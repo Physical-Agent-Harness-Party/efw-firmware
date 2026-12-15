@@ -62,6 +62,13 @@ openssl req -new -x509 -sha256 -key owner.key -out owner.crt \
     -days 3650 -subj /CN=firmware-owner
 ```
 
+### Bind the firmware owner for DICE
+
+The firmware owner signs the image. A separate [enrollment CA](../dice/README.md#issue-a-deviceid-certificate-offline)
+certifies the board's DeviceID. Keep each private key with its respective
+signer. The builder receives the public enrollment root for an enabled
+identity build.
+
 For a DICE firmware build, first send the builder only the authenticated
 public digest printed by these commands. Keep the private key on the
 signing machine. Reissuing a certificate for the same public key preserves
