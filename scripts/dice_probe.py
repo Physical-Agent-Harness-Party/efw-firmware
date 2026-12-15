@@ -53,6 +53,14 @@ def build(base=None, pin=None):
     subprocess.run(cmd + ["-"], input=(src / "Dockerfile").read_bytes(), check=True)
     output = ROOT / "output"
     check(output.is_dir() and not output.is_symlink(), "Invalid output directory")
+    if base is not None:
+        dest = Path(tempfile.mkdtemp(prefix="dice-firmware-", dir=output))
+        boot = dest / "boot"
+        print(f"Building lab U-Boot in {boot}", flush=True)
+        subprocess.run([ROOT / "containers/run", "generation/fw-build", "--profile", "06",
+                        "--prepared", "/work/sdk/development", "--workspace",
+                        "/work/output/" + str(boot.relative_to(output)), "--jobs", "8",
+                        "--development", "--dice-uboot"], check=True)
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as work:
         runtime = ["docker", "run", "--rm", "--network", "none",
                    "--user", f"{os.getuid()}:{os.getgid()}",
@@ -62,10 +70,11 @@ def build(base=None, pin=None):
                                   "-v", f"{cache}:/work/cache:ro",
                                   IMAGE, "/probe/build.sh", "/work/tmp/out"], check=True)
         if base is not None:
-            subprocess.run(runtime + ["-v", f"{base}:/base:ro",
+            subprocess.run(runtime + ["-v", f"{base}:/base:ro", "-v", f"{boot}:/boot-lab:ro",
                                       "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
                                       IMAGE, "python3", "-I", "/probe/firmware.py", pin], check=True)
-        dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
+        if base is None:
+            dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
         for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy.asm"):
             path = dest / name
             path.parent.mkdir(exist_ok=True)

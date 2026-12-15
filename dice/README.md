@@ -16,9 +16,12 @@ not invoke any device command.
 
 After a normal `./efw build`, run `./efw dice firmware`. To use a specific
 trusted profile 06 build, pass `--bundle PATH --manifest-sha256 SHA256`.
-The command copies the authenticated signing inputs, builds a fresh BL32
-and matching TA, replaces the stock v1.20 OP-TEE payload and checks the
-repacked FIT. It prints a separate lab owner directory and manifest pin.
+The command copies the authenticated signing inputs and rebuilds U-Boot
+through the SDK's `build.sh` in the development container. It also builds a
+fresh upstream BL32 and matching TA. Only the U-Boot code and stock v1.20
+OP-TEE payload are replaced. The lab build must match the original U-Boot
+configuration and control DTB. The command checks the repacked FIT and
+prints a separate lab owner directory and manifest pin.
 The default signing selection and latest standalone probe stay unchanged.
 
 For offline testing only, use those two printed values with the usual
@@ -29,8 +32,20 @@ For offline testing only, use those two printed values with the usual
 ./efw verify --bundle "$LAB" --manifest-sha256 "$PIN" --cert owner.crt --image "$OUT/update.img"
 ```
 
-Do not flash this image. It retains the existing U-Boot, recovery and
-Linux payloads. The matching probe and TA stay beside the lab bundle.
+Do not flash this image. It retains the existing SPL, BL31, recovery and
+Linux payloads. The matching probe and TA stay beside the lab bundle in
+`output/dice-firmware-*/`. See `boot/build.log` and `boot/uboot.asm` there.
+The lab build uses the existing U-Boot output tree. Both lab and regular
+profile 06 builds clean U-Boot before compilation. The three lab source
+overrides exist only on temporary container mounts.
+
+The upstream port does not publish the vendor TOS memory record. The lab
+U-Boot therefore reserves the entire 16 MiB in its DRAM bank map. It
+checks the OP-TEE API major version and requires the exact cached shared
+memory range before continuing. This replaces vendor TA startup calls.
+The lab OP-TEE RPC handler rejects RPMB requests. These checks do not
+establish hardware DDR protection or authenticate the running BL32.
+
 This exercises packaging and signatures only. No DICE identity is issued.
 
 ## Irreversible first-use behavior

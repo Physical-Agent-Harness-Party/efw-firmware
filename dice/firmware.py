@@ -17,6 +17,14 @@ def replace(base, pin, work):
     control = work / "control.dtb"
     control.write_bytes(blobs["fdt"])
     owner.require("signature" not in owner.ls(control, "/"), "Expected keyless U-Boot")
+    boot = Path("/boot-lab")
+    owner.require((boot / ".config").read_bytes() == (base / "inputs/config").read_bytes(),
+                  "U-Boot configuration mismatch")
+    owner.require((boot / "u-boot.dtb").read_bytes() == blobs["fdt"], "U-Boot DTB mismatch")
+    uboot = (boot / "u-boot-nodtb.bin").read_bytes()
+    owner.require(b"EFW: OP-TEE API v2, cached shared memory verified" in uboot,
+                  "Missing lab boot checks")
+    blobs["uboot"] = gzip.compress(uboot, mtime=0)
     raw = (work / "tee-raw.bin").read_bytes()
     owner.require(0 < len(raw) <= 2 << 20, "Unsafe BL32 size")
     blobs["optee"] = gzip.compress(raw, mtime=0)
@@ -29,6 +37,9 @@ def replace(base, pin, work):
                   "Repacked FIT payload mismatch")
     owner.require(owner.rawprop(dest, "/images/optee/digest", "value") == owner.sha(raw),
                   "Wrong BL32 digest")
+    owner.require(owner.rawprop(dest, "/images/uboot/digest", "value") == owner.sha(uboot),
+                  "Wrong U-Boot digest")
+    print("Lab U-Boot SHA256", owner.sha(uboot).hex(), flush=True)
     print("Upstream BL32 SHA256", owner.sha(raw).hex(), flush=True)
 
 

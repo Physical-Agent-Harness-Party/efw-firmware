@@ -17,10 +17,12 @@ build_hook() {
 		[ -n "$cc" ]
 		./make.sh CROSS_COMPILE="$cc" "$RK_UBOOT_CFG" --raw-compile
 		"$RK_SCRIPTS_DIR/check-security.sh" uboot
+		[ "${EFW_DICE_UBOOT:-}" != 1 ] || exit 0
 		./make.sh CROSS_COMPILE="$cc" itb
 		# Same fixed external-data position used by fit-core for U-Boot.
 		tools/mkimage -f u-boot.its -E -p 0x1200 -v 0 efw-uboot.itb
 	)
+	[ "${EFW_DICE_UBOOT:-}" != 1 ] || return 0
 	"$RK_SCRIPTS_DIR/mk-misc.sh"
 	"$RK_SCRIPTS_DIR/mk-kernel.sh"
 	"$RK_SCRIPTS_DIR/mk-rootfs.sh"

@@ -46,8 +46,11 @@ if [[ ${1:-} == generation/fw-build && " $* " == *" --development "* ]]; then
     flock -n 9 || { echo 'Development build already running.' >&2; exit 1; }
     bind "$dev" /work/sdk/development
     # Only these small inputs receive job limits and keyless build hooks.
-    for rel in u-boot/make.sh buildroot/package/Makefile.in \
-               device/rockchip/common/{scripts,build-hooks}; do
+    inputs=(u-boot/make.sh buildroot/package/Makefile.in device/rockchip/common/{scripts,build-hooks})
+    if [[ " $* " == *" --dice-uboot "* ]]; then
+        inputs+=(u-boot/arch/arm/mach-rockchip/{param,board}.c u-boot/lib/optee_clientApi/OpteeClientRPC.c)
+    fi
+    for rel in "${inputs[@]}"; do
         [[ $(realpath -e "$dev/$rel") == "$dev/$rel" ]] || exit 1
         mkdir -p "$scratch/shadow/$(dirname "$rel")"
         cp -a -- "$dev/$rel" "$scratch/shadow/$rel"

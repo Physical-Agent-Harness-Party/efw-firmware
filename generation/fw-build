@@ -34,7 +34,8 @@ PINS = {
 
 
 def build(profile, source, workspace, download_cache, jobs,
-          development=False, configure_only=False):
+          development=False, configure_only=False, dice_uboot=False):
+    require(not dice_uboot or (development and not configure_only), "DICE needs a development build")
     require(not development or profile == "06", "--development requires profile 06")
     source = source.resolve(strict=True)
     require(workspace.parent.resolve(strict=True) == workspace.absolute().parent and
@@ -110,6 +111,11 @@ def build(profile, source, workspace, download_cache, jobs,
             require(digest(dst) == h, f"download changed: {sub}")
     if profile == "06":
         install(sdk)
+        if dice_uboot:
+            sys.path.insert(0, str(HERE.parent / "dice"))
+            from uboot import adapt
+            adapt(sdk)
+            os.environ["EFW_DICE_UBOOT"] = "1"
     config = CONFIG[profile]
     with (workspace/"build.log").open("xb", buffering=0) as log:
         def vendor(*args):
@@ -124,6 +130,15 @@ def build(profile, source, workspace, download_cache, jobs,
             print(f"Configured {config} in {sdk}")
             return
         vendor("all" if profile == "01" else "efw-neutral")
+    if dice_uboot:
+        uboot = sdk / "u-boot"
+        for name in (".config", "u-boot-nodtb.bin", "u-boot.dtb"):
+            shutil.copyfile(uboot / name, workspace / name)
+        cross = sdk / "prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin"
+        with (workspace / "uboot.asm").open("xb") as out:
+            subprocess.run([cross / "aarch64-none-linux-gnu-objdump", "-d", uboot / "u-boot"],
+                           stdout=out, check=True)
+        return
     stage = workspace/".result"
     stage.mkdir()
     if profile == "01":
@@ -150,6 +165,7 @@ def parse_args(argv=None):
     p.add_argument("--workspace", type=Path, required=True, help="NEW private workspace outside source/repositories")
     p.add_argument("--download-cache", type=Path, help="06 only: read four pinned archives from this dl directory")
     p.add_argument("--development", action="store_true", help="06 only: build directly in /work/sdk/development")
+    p.add_argument("--dice-uboot", action="store_true", help="build the lab U-Boot only")
     p.add_argument("--configure-only", action="store_true", help="run build.sh defconfig and stop before compilation")
     p.add_argument("--jobs", choices=range(1, 33), metavar="N", default=2, type=int,
                    help="concurrent compile jobs, 1 to 32 (default: 2)")
@@ -160,6 +176,6 @@ if __name__ == "__main__":
     args = parse_args()
     try:
         build(args.profile, args.prepared, args.workspace, args.download_cache, args.jobs,
-              args.development, args.configure_only)
+              args.development, args.configure_only, args.dice_uboot)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(f"fw-build: {exc}")

@@ -94,3 +94,16 @@ class UpstreamPolicy(unittest.TestCase):
                     headers.replace("0x05000 RW", "0xc00001 RW")):
             with self.assertRaises(ValueError):
                 validate_layout(bad, 0x76000)
+
+
+class BootTests(unittest.TestCase):
+    def test_shared_memory_abi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            includes = Path(tmp) / "optee_include"
+            includes.mkdir()
+            for name in ("OpteeClientRPC.h", "teesmc.h", "teesmc_v2.h"):
+                (includes / name).touch()
+            exe = Path(tmp) / "shm"
+            subprocess.run(["cc", "-Wall", "-Werror", "-I", tmp,
+                            Path(__file__).with_name("dice-shm.c"), "-o", exe], check=True)
+            subprocess.run([exe], check=True, capture_output=True)
