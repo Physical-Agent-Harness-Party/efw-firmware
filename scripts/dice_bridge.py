@@ -28,6 +28,19 @@ def run(test, *, identity=False):
         print(dest / "efw-dice-certs")
         return
 
+    provider_image(cache, sdk)
+    if identity:
+        return identity_test(cache, sdk)
+    subprocess.run(["docker", "run", "--rm", "--pull=never", "--network", "none",
+                    "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/tmp:exec,mode=1777",
+                    "-e", "TMPDIR=/tmp", "-v", f"{sdk}:/work/sdk/development:ro",
+                    "-v", f"{cache / ARCHIVE}:/work/cache/{ARCHIVE}:ro",
+                    "-v", f"{ROOT}/dice/pkcs11:/src/dice/pkcs11:ro",
+                    "-v", f"{ROOT}/tests/pkcs11:/src/tests/pkcs11:ro",
+                    IMAGE, "bash", "dice/pkcs11/build.sh"], check=True)
+
+
+def provider_image(cache, sdk):
     fetch(cache, PROVIDER, "https://codeload.github.com/openssl-projects/pkcs11-provider/tar.gz/refs/tags/v1.3.0",
           "0d1b21059cd21d159b1cad2082481ba6799fad42aa2465a5e80568448e651d71")
     # Only these three public files enter the Docker build context.
@@ -40,18 +53,9 @@ def run(test, *, identity=False):
         for var in ("http_proxy", "https_proxy", "no_proxy", "all_proxy"):
             cmd.extend(["--build-arg", var])
         subprocess.run(cmd + [folder], check=True)
-    if identity:
-        return identity_test(cache, sdk)
-    subprocess.run(["docker", "run", "--rm", "--pull=never", "--network", "none",
-                    "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/tmp:exec,mode=1777",
-                    "-e", "TMPDIR=/tmp", "-v", f"{sdk}:/work/sdk/development:ro",
-                    "-v", f"{cache / ARCHIVE}:/work/cache/{ARCHIVE}:ro",
-                    "-v", f"{ROOT}/dice/pkcs11:/src/dice/pkcs11:ro",
-                    "-v", f"{ROOT}/tests/pkcs11:/src/tests/pkcs11:ro",
-                    IMAGE, "bash", "dice/pkcs11/build.sh"], check=True)
 
 
-def identity_test(cache, sdk):
+def identity_container(cache):
     rev = "80f45039f6a788fb979f8fb9791119bf390308d2"
     archive = f"open-dice-{rev}.tar.gz"
     fetch(cache, archive, "https://codeload.github.com/google/open-dice/tar.gz/" + rev,
@@ -64,11 +68,16 @@ def identity_test(cache, sdk):
         cmd.extend(["--build-arg", var])
     subprocess.run(cmd + ["-"], input=(ROOT / "dice/identity/Dockerfile").read_bytes(), check=True)
     base = ["docker", "run", "--rm", "--pull=never", "--network", "none",
-            "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/tmp:exec,mode=1777,size=1g",
+            "--user", f"{os.getuid()}:{os.getgid()}", "--tmpfs", "/tmp:exec,mode=1777,size=2g",
             "-e", "TMPDIR=/tmp", "-v", f"{ROOT}/dice:/src/dice:ro"]
     for name in (archive, OS_ARCHIVE, ARCHIVE):
         check((cache / name).resolve() == cache / name, "Unexpected archive path")
         base.extend(["-v", f"{cache / name}:/work/cache/{name}:ro"])
+    return base, image
+
+
+def identity_test(cache, sdk):
+    base, image = identity_container(cache)
     subprocess.run(base + ["-v", f"{ROOT}/tests:/src/tests:ro", image, "bash",
                            "/src/tests/identity/run.sh"], check=True)
     output = ROOT / "output"
@@ -77,3 +86,34 @@ def identity_test(cache, sdk):
     subprocess.run(base + ["-v", f"{sdk}:/work/sdk/development:ro", "-v", f"{dest}:/out",
                            image, "bash", "/src/dice/identity/target.sh", "/out"], check=True)
     print("Offline ARM64 TA with authorization disabled:", dest)
+
+def install_runtime(bundle, pin, out):
+    """Build in fresh containers and replace only the disposable bundle inputs."""
+    from handoff import manifest
+    from stock import digest
+    cache = ROOT / "cache"
+    sdk = ROOT / "sdk/development"
+    ssl = "openssl-3.5.10.tar.gz"
+    check(cache.is_dir() and not cache.is_symlink() and (sdk / "build.sh").is_file(),
+          "Run ./efw setup first")
+    fetch(cache, ARCHIVE, "https://codeload.github.com/OP-TEE/optee_client/tar.gz/refs/tags/4.0.0",
+          "bcdac9c3a9f2e93c64d114667cc6d1feddf9f978992cdc2d59745885f9bd8fbe")
+    fetch(cache, ssl, "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/" + ssl,
+          "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03")
+    provider_image(cache, sdk)
+    base, image = identity_container(cache)
+    out.mkdir(mode=0o700)
+    base.extend(["-v", f"{out}:/out", "-v", f"{sdk}:/work/sdk/development:ro"])
+    for name in (ssl, PROVIDER):
+        check((cache / name).resolve() == cache / name, "Unexpected runtime archive")
+        base.extend(["-v", f"{cache / name}:/work/cache/{name}:ro"])
+    subprocess.run(base + [image, "bash", "/src/dice/runtime/openssl.sh", "/out/root"], check=True)
+    subprocess.run(base + [image, "bash", "/src/dice/pkcs11/build.sh", "runtime", "/out/root/efw"], check=True)
+    subprocess.run(base + [image, "bash", "/src/dice/identity/target.sh", "/out", "early"], check=True)
+    subprocess.run(base + ["-v", f"{bundle}:/base:ro", "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
+                           image, "python3", "-I", "/src/dice/runtime/package.py", pin], check=True)
+    for name in ("boot.img", "rootfs.img"):
+        (out / name).replace(bundle / "inputs" / name)
+    (bundle / "SHA256SUMS").unlink()
+    manifest(bundle)
+    return digest(bundle / "SHA256SUMS")

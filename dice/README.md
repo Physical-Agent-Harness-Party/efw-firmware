@@ -18,7 +18,7 @@ After a normal `./efw build`, run `./efw dice firmware`. To use a specific
 trusted profile 06 build, pass `--bundle PATH --manifest-sha256 SHA256`.
 The command copies the authenticated signing inputs and rebuilds U-Boot
 through the SDK's `build.sh` in the development container. It also builds a
-fresh upstream BL32 and matching TA. Only the U-Boot code and stock v1.20
+fresh upstream BL32 and matching TA. By default, only the U-Boot code and stock v1.20
 OP-TEE payload are replaced. The lab build must match the original U-Boot
 configuration and control DTB. The command checks the repacked FIT and
 prints a separate lab owner directory and manifest pin.
@@ -50,6 +50,44 @@ For offline testing only, use the printed lab bundle and pin with the usual
 ./efw sign --bundle "$LAB" --manifest-sha256 "$PIN" --key owner.key --cert owner.crt --out "$OUT"
 ./efw verify --bundle "$LAB" --manifest-sha256 "$PIN" --cert owner.crt --image "$OUT/update.img"
 ```
+
+### Include the read-only identity runtime
+
+```sh
+./efw dice firmware --identity-runtime --owner-spki-sha512 "$OWNER_SPKI_SHA512"
+```
+
+This option requires the owner digest. It verifies the original profile 06
+manifest and dm-verity root, then appends a private `/efw` directory to
+a copy of SquashFS. It updates the root hash and offset in the boot
+ramdisk and derives the BL32 reference from the resulting boot FIT.
+The original owner bundle and system OpenSSL installation stay unchanged.
+The new BL32 includes the ARM64 identity TA as an early TA.
+
+Use the printed lab bundle and pin with the same signing and verification
+commands above. For an additional offline check, set `LAB_NAME` to the
+printed lab directory name (for example, `dice-firmware-abcdefgh`).
+The check expects the public owner certificate at `owner.crt` and the
+verified image at `signed/update.img` under that directory. Adjust the
+second path to the original profile 06 bundle if needed.
+
+```sh
+containers/run python3 tests/runtime_image.py "/work/output/$LAB_NAME" /work/output/profile-06/owner
+```
+
+The check extracts the shipped partitions and compares the embedded TA,
+boot measurements, owner digest, stock file listing and runtime files with
+the build outputs. It also verifies dm-verity and prints readback hashes.
+Keep the lab directory for those comparisons.
+
+The target's `/efw/bin/openssl` uses OpenSSL 3.5.10, the default provider
+and pkcs11-provider 1.3.0 via `/efw/etc/openssl.cnf`. The PKCS#11 module
+uses OP-TEE only. This lab TA always denies identity and signing requests.
+Expect `/efw/bin/efw-dice-denial` to confirm four denials and
+`/efw/bin/efw-dice-status` to report the boot record and owner digest.
+No key or certificate is available for TLS in this build.
+
+### Board safety
 
 Only use a verified, signed image built with the `readonly` policy for
 initial board testing. This build removes the Rockchip OTP writer and HUK

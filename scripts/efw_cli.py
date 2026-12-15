@@ -193,6 +193,7 @@ def dice_firmware(args):
     import dice_probe
     source, pin = select_bundle(args)
     authority = args.owner_spki_sha512
+    require(not args.identity_runtime or authority, "Identity runtime requires --owner-spki-sha512")
     if authority is not None:
         require(re.fullmatch("[0-9a-fA-F]{128}", authority) and int(authority, 16),
                 "Expected nonzero SHA-512 of owner DER SubjectPublicKeyInfo")
@@ -200,7 +201,14 @@ def dice_firmware(args):
     with tempfile.TemporaryDirectory(dir=private("output")) as stage:
         bundle = Path(stage) / "owner"
         copy_owner(source, bundle, pin)
-        dest = dice_probe.build(bundle, pin, authority)
+        if args.identity_runtime:
+            import dice_bridge
+            runtime = Path(stage) / "runtime"
+            pin = dice_bridge.install_runtime(bundle, pin, runtime)
+            dest = dice_probe.build(bundle, pin, authority, early=runtime)
+            runtime.rename(dest / "runtime")
+        else:
+            dest = dice_probe.build(bundle, pin, authority)
         (bundle / "SHA256SUMS").unlink()
         manifest(bundle)
         bundle.rename(dest / "owner")
@@ -277,6 +285,8 @@ def main(argv=None):
                        help="use the reviewed read-only OP-TEE 4.11 build and require locked measurements")
     actions.add_parser("status-test", help="compare locked lab boot measurements with the reviewed record")
     firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
+    firmware.add_argument("--identity-runtime", action="store_true",
+                          help="package OpenSSL, the PKCS#11 module and the authorization-disabled identity TA")
     firmware.add_argument("--owner-spki-sha512", help="bind BL32 to the owner's public key (128 hex digits)")
     firmware.add_argument("--bundle", type=Path)
     firmware.add_argument("--manifest-sha256")

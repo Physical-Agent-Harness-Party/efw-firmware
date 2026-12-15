@@ -1,0 +1,82 @@
+"""Inspect a signed runtime image after successful efw verify."""
+import gzip
+from hashlib import sha256, sha512
+from pathlib import Path
+import re
+import struct
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "signing")]
+from dice.measure import selected_dtb
+from dice.runtime.package import FILES, entries, inventory
+import owner
+from owner import require, run
+
+
+def extract(image, work):
+    owner.check_outer(image)
+    with image.open("rb") as f:
+        base, = struct.unpack_from("<I", f.read(102), 33)
+        f.seek(base)
+        header = f.read(2048)
+        for index, name in enumerate(("uboot", "boot", "recovery", "rootfs"), 3):
+            start, _, _, size = struct.unpack_from("<4I", header, 140 + index*112 + 96)
+            f.seek(base + start)
+            left = size
+            digest = sha256()
+            with (work / name).open("wb") as target:
+                while left:
+                    chunk = f.read(min(left, 1 << 20))
+                    require(chunk, "Truncated partition")
+                    digest.update(chunk)
+                    target.write(chunk)
+                    left -= len(chunk)
+            print(name, size, digest.hexdigest())
+
+
+def audit(lab, stock, work):
+    extract(lab / "signed/update.img", work)
+    runtime = lab / "runtime"
+    ub = (work / "uboot").read_bytes()
+    require(len(ub) == 2*owner.SLOT and ub[:owner.SLOT] == ub[owner.SLOT:], "Boot replicas")
+    single = work / "single.itb"
+    single.write_bytes(ub[:owner.SLOT])
+    raw = gzip.decompress(owner.unpack_fit(single, owner.FIRM, scratch=work)["optee"])
+    elf = (runtime / "2cd310e8-1841-4915-b98c-a87e4794a2dd.stripped.elf").read_bytes()
+    require(raw == (lab / "tee-raw.bin").read_bytes() and raw.count(elf) == 1, "Early TA")
+    gate = re.findall(rb"^\s*[0-9a-f]+:\s+([0-9a-f]+)", (runtime / "gate.asm").read_bytes(), re.M)
+    require(gate == [b"52800000", b"d65f03c0"], "Authorization gate")
+    rootfs = work / "rootfs"
+    boot = owner.unpack_fit(work / "boot", owner.LINUX, scratch=work)
+    owner.verity(boot["ramdisk"], rootfs)
+    init = run("cpio", "--quiet", "-i", "--to-stdout", "init", data=gzip.decompress(boot["ramdisk"]))
+    root = bytes.fromhex(re.search(rb"^HASH=([0-9a-f]{64})$", init, re.M)[1].decode())
+    offset = int(re.search(rb"^OFFSET=([0-9]+)$", init, re.M)[1])
+    record = struct.pack("<IIIIQ", 1, 1, 0, 0, offset) + root
+    record += b"".join(sha256(x).digest() for x in (boot["kernel"], boot["fdt"],
+                       boot["ramdisk"], boot["resource"], selected_dtb(boot["resource"])))
+    public = run("openssl", "x509", "-in", lab / "owner.crt", "-noout", "-pubkey")
+    key = run("openssl", "pkey", "-pubin", "-outform", "DER", data=public)
+    frame = owner.authority_frame(record, sha512(key).digest())
+    require(record == (lab / "expected.bin").read_bytes() and
+            frame == owner.embedded_authority(raw) == (lab / "owner/inputs/dice-authority.bin").read_bytes(),
+            "Shipped boot measurements or owner mismatch")
+    require(entries(rootfs) == entries(stock / "inputs/rootfs.img"), "Stock inventory")
+    tree = runtime / "root/efw"
+    inventory(tree)
+    for name in FILES:
+        require(run("unsquashfs", "-cat", rootfs, "efw/" + name) == (tree / name).read_bytes(),
+                "Wrong shipped file " + name)
+    digest = sha256()
+    with rootfs.open("rb") as f:
+        for _ in range(offset // 4096):
+            digest.update(f.read(4096))
+    print("dm-0", offset, digest.hexdigest())
+    print("PASS runtime, early TA, authorization gate, verity, boot measurements and owner")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(Path(sys.argv[1]), Path(sys.argv[2]), Path(tmp))

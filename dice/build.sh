@@ -16,6 +16,10 @@ options=()
 symbol=rockchip_otp_write_secure
 if [[ $policy == readonly ]]; then
     options=(CFG_CORE_DYN_SHM=n CFG_EXTERNAL_DT=n)
+    if [[ ${5:-} == early ]]; then
+        [[ -n $4 ]]
+        options+=(EARLY_TA_PATHS=/early/2cd310e8-1841-4915-b98c-a87e4794a2dd.stripped.elf CFG_EARLY_TA_COMPRESS=n)
+    fi
     symbol=tee_otp_get_hw_unique_key
     platform=core/arch/arm/plat-rockchip
     python3 -I /probe/measure.py "$3" "$out" "$4"

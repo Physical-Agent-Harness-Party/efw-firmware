@@ -18,3 +18,8 @@ if grep -E 'fixture|host_inputs|rockchip_otp_write|rpmb' symbols; then exit 1; f
 "${cross}objdump" -d --disassemble=authorize_identity "$elf" >gate.asm
 cat gate.asm
 cp obj/*.ta symbols gate.asm "$1/"
+if [[ ${2:-} == early ]]; then
+    # Only the reviewed deny-all build is eligible for this lab image.
+    test "$(awk '/^[[:space:]]*[0-9a-f]+:/ {print $2}' gate.asm | xargs)" = "52800000 d65f03c0"
+    cp obj/*.stripped.elf "$1/"
+fi

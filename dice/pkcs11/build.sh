@@ -24,6 +24,14 @@ for artifact in efw-dice.so efw-dice-certs; do
 done
 "${cross}nm" -D --defined-only efw-dice.so | grep ' T C_GetFunctionList$'
 if grep -E 'fixture|signatures|EVP_|PEM_|libcrypto' target.map certs.map *.symbols; then exit 1; fi
+if [[ ${1:-} == runtime ]]; then
+    cp efw-dice.so "$2/lib/"
+    cp efw-dice-certs "$2/bin/"
+    cp "$client/LICENSE" "$2/licenses/optee-client.txt"
+    "${cross}gcc" "${opts[@]}" -I/src/dice -DBOUND_STATUS /src/dice/status.c "${tee[@]}" -o "$2/bin/efw-dice-status"
+    "${cross}gcc" "${opts[@]}" -I/src/dice /src/dice/runtime/check.c "${tee[@]}" -o "$2/bin/efw-dice-denial"
+    exit
+fi
 if [[ ${1:-} == target ]]; then
     cp efw-dice.so efw-dice-certs target.map certs.map "$2/"
     exit

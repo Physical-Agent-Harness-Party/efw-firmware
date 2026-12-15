@@ -38,7 +38,7 @@ def fetch(cache, name, url, expected):
             download.rename(cache / name)
 
 
-def build(base=None, pin=None, authority=None):
+def build(base=None, pin=None, authority=None, *, early=None):
     src = ROOT / "dice"
     cache = ROOT / "cache"
     check(cache.is_dir() and not cache.is_symlink(), "Run ./efw setup first")
@@ -68,10 +68,14 @@ def build(base=None, pin=None, authority=None):
                    "-e", "TMPDIR=/work/tmp"]
         refs = [] if base is None else ["-v", f"{base}:/base:ro",
                                        "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro"]
+        if early is not None:
+            check(base is not None and authority, "Identity runtime requires an owner authority")
+            refs.extend(["-v", f"{early}:/early:ro"])
         subprocess.run(runtime + refs + ["-v", f"{ROOT}/sdk:/work/sdk:ro",
                                   "-v", f"{cache}:/work/cache:ro",
                                   IMAGE, "/probe/build.sh", "/work/tmp/out",
-                                  "readonly" if base is not None else "huk-only", pin or "", authority or ""], check=True)
+                                  "readonly" if base is not None else "huk-only", pin or "", authority or "",
+                                  "early" if early else ""], check=True)
         if base is not None:
             subprocess.run(runtime + ["-v", f"{base}:/base:ro", "-v", f"{boot}:/boot-lab:ro",
                                       "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
@@ -83,6 +87,10 @@ def build(base=None, pin=None, authority=None):
             path.parent.mkdir(exist_ok=True)
             shutil.copy(Path(work) / "out" / name, path)
         if base is not None:
+            if early:
+                elf = (early / "2cd310e8-1841-4915-b98c-a87e4794a2dd.stripped.elf").read_bytes()
+                check(elf.startswith(b"\x7fELF") and (dest / "tee-raw.bin").read_bytes().count(elf) == 1,
+                      "Embedded identity TA mismatch")
             expected = Path(work) / "out/expected.bin"
             if authority:
                 frame = Path(work) / "out/dice-authority.bin"
