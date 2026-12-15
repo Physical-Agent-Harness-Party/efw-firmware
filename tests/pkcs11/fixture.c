@@ -109,3 +109,10 @@ int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size)
     *size = 0;
     return 0;
 }
+
+int get_enrollment_root(uint8_t der[EFW_ROOT_MAX], size_t *size)
+{
+    (void)der;
+    *size = 0;
+    return 0;
+}

@@ -25,6 +25,15 @@ static void pem(const uint8_t *der, size_t n)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "device") && !strcmp(argv[2], "root")) {
+        uint8_t der[EFW_ROOT_MAX];
+        size_t len = 0;
+        if (!get_enrollment_root(der, &len) || !len || len > sizeof(der)) {
+            fputs("DICE enrollment root unavailable\n", stderr);
+            return 1;
+        }
+        return fwrite(der, 1, len, stdout) != len || fflush(stdout) || ferror(stdout);
+    }
     if (argc == 3 && !strcmp(argv[1], "device") && !strcmp(argv[2], "csr")) {
         uint8_t der[EFW_CSR_MAX];
         size_t len = 0;
@@ -36,7 +45,7 @@ int main(int argc, char **argv)
     }
     if (argc != 3 || (strcmp(argv[1], "tls") && strcmp(argv[1], "challenge")) ||
         (strcmp(argv[2], "leaf") && strcmp(argv[2], "intermediates") && strcmp(argv[2], "evidence"))) {
-        fputs("Usage: efw-dice-certs device csr\n       efw-dice-certs tls|challenge leaf|intermediates|evidence\n", stderr);
+        fputs("Usage: efw-dice-certs device csr|root\n       efw-dice-certs tls|challenge leaf|intermediates|evidence\n", stderr);
         return 2;
     }
     struct identity id;

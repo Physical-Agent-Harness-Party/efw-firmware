@@ -100,7 +100,7 @@ int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size)
     TEE_Result rc = TA_InvokeCommandEntryPoint(NULL, EFW_GET_DEVICE_CSR, 6, p);
     for (size_t i = 0; i < EFW_CSR_MAX; ++i)
         assert(der[i] == 0xa5);
-    if (rc == TEE_ERROR_ACCESS_DENIED) {
+    if (rc == TEE_ERROR_ACCESS_DENIED || rc == TEE_ERROR_BAD_STATE) {
         assert(!p[0].memref.size);
         *size = 0;
         return 0;
@@ -109,5 +109,30 @@ int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size)
     p[0].memref.size = EFW_CSR_MAX;
     assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_DEVICE_CSR, 6, p) == TEE_SUCCESS);
     *size = p[0].memref.size;
+    return 1;
+}
+
+int get_enrollment_root(uint8_t der[EFW_ROOT_MAX], size_t *size)
+{
+    TEE_Param p[4] = {0};
+    *size = 0;
+    memset(der, 0xa5, EFW_ROOT_MAX);
+    p[0].memref.buffer = der;
+    p[0].memref.size = 1;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_ENROLLMENT_ROOT, 0x16, p) == TEE_ERROR_BAD_PARAMETERS);
+    TEE_Result rc = TA_InvokeCommandEntryPoint(NULL, EFW_GET_ENROLLMENT_ROOT, 6, p);
+    for (size_t i = 0; i < EFW_ROOT_MAX; i++)
+        assert(der[i] == 0xa5);
+    if (rc != TEE_ERROR_SHORT_BUFFER) {
+        assert(!p[0].memref.size);
+        assert(rc == ((getenv("EFW_TEST_OPEN_FAIL") || getenv("EFW_TEST_STATUS")) ?
+                      TEE_ERROR_BAD_STATE : TEE_ERROR_ITEM_NOT_FOUND));
+        return 0;
+    }
+    assert(p[0].memref.size > 1 && p[0].memref.size <= EFW_ROOT_MAX);
+    size_t expected = p[0].memref.size;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_ENROLLMENT_ROOT, 6, p) == TEE_SUCCESS);
+    assert(p[0].memref.size == expected);
+    *size = expected;
     return 1;
 }

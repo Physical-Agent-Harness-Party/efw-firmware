@@ -299,7 +299,8 @@ def main(argv=None):
     probe = actions.add_parser("probe-test")
     probe.add_argument("--measurement-build", action="store_true",
                        help="use the reviewed read-only OP-TEE 4.11 build and require locked measurements")
-    actions.add_parser("runtime-test", help="check the pinned read-only identity runtime on the lab board")
+    runtime = actions.add_parser("runtime-test", help="check the pinned read-only identity runtime on the lab board")
+    runtime.add_argument("--previous", action="store_true", help="check the earlier d66f3b5 image")
     actions.add_parser("status-test", help="compare locked lab boot measurements with the reviewed record")
     firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
     firmware.add_argument("--identity-runtime", action="store_true",
@@ -319,7 +320,7 @@ def main(argv=None):
         if args.action == "firmware":
             return dice_firmware(args)
         if args.action == "runtime-test":
-            return dice_probe.runtime_test()
+            return dice_probe.runtime_test(previous=args.previous)
         if args.action == "status-test":
             dice_probe.status_test()
             return

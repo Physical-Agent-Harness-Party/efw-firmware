@@ -107,15 +107,41 @@ and pkcs11-provider 1.3.0 via `/efw/etc/openssl.cnf`. The PKCS#11 module
 uses OP-TEE only. This lab TA always denies identity and signing requests.
 Expect `/efw/bin/efw-dice-denial` to confirm seven denials and
 `/efw/bin/efw-dice-status` to report the boot record and owner digest.
-No key or certificate is available for TLS in this build.
+No TLS leaf or private key is available in this build.
 
 ### Repeat the runtime board check
 
 Run `./efw dice runtime-test` with the test board connected to the Windows
 host in normal ADB mode. This reads the installed image on serial
-`49bb4dccb88f6d4d` and never invokes the updater. It is pinned to the
-following signed build from `d66f3b5`. A rebuild needs fresh review and
-pins, even with the same source and signing key.
+`49bb4dccb88f6d4d` and never invokes the updater. The default command
+checks the enrollment-aware image below. Rebuilding changes the image
+and requires fresh review and pins, even with the same signing key.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Owner manifest | `42f2c76d55e66f8cda9a4ba00604d46463f4e614d690f66da0824c5b9a7fc65b` |
+| Signed update.img | `590d1a26edad7948f9bc578b86637e05046438d805bff938ba80883ff823a1d9` |
+| BL32 | `c2178ca01243c00616379ab6b2ccdf28e730035f9fe1de475e52dc544871a5a3` |
+| Locked record with owner digest | `7d58325613a39073a42e9a894c6f80559a67e79d0b3cdc631e822c0342c338af` |
+| Enrollment CA DER | `375219a4b7d059cd52a7c145688a3200ec98d66287c57e24934f157d764fce3e` |
+
+On 2026-12-15 the updater reported `verified: false`. Independent readback
+matched both U-Boot slots, boot, recovery, rootfs and the mapped vroot.
+UART reported a normal locked boot. The identity TA queried the measurement
+PTA and returned the embedded lab CA. OpenSSL 3.5.10 on the board parsed
+it and reproduced the expected DER digest. Both OpenSSL providers loaded.
+
+The TA denied the CSR and both roles' identity, signing and evidence
+commands with trusted application origin and no output. The client found
+neither private key through PKCS#11. The test CA and firmware owner used
+disposable keys. No production enrollment, OTP or RPMB provisioning took
+place. The Loader transition used the previous bootloader. This run did
+not exercise the new alternate-command guards on hardware.
+
+### Earlier runtime image
+
+Use `./efw dice runtime-test --previous` only with the signed `d66f3b5`
+image identified below.
 
 | Artifact | SHA-256 |
 | --- | --- |
@@ -129,8 +155,8 @@ of the packaged lengths of U-Boot, boot, recovery and rootfs and the full
 mapped vroot matched the offline image audit. The board booted OP-TEE
 4.11 and returned the expected locked boot record and owner digest twice.
 The early TA returned access denied with trusted application origin and
-zero output for both roles and both original commands. This installed
-build predates GET_EVIDENCE and GET_DEVICE_CSR and checks four denials. OpenSSL loaded both providers
+zero output for both roles and both original commands. This earlier
+build checks four denials. OpenSSL loaded both providers
 and the PKCS#11 URI loader. Neither role yielded a certificate or signing
 key. This check exercises the closed authorization path only. The owner
 digest is in the signed BL32 image. No OTP or RPMB provisioning was run.
@@ -434,7 +460,24 @@ its policy. The verifier must check the chain, role and boot identity.
 
 ### Trusted application contract
 
-`pkcs11/identity.h` defines the identity TA UUID and four commands.
+`pkcs11/identity.h` defines the identity TA UUID and five commands.
+
+GET_ENROLLMENT_ROOT takes one output memory reference. The TA requires
+a locked, owner-bound record from the measurement PTA before returning
+the public DER certificate compiled into the TA. This operation does
+not depend on a DeviceID certificate, UDS or enrollment permission.
+A missing or invalid boot record returns `TEE_ERROR_BAD_STATE`. A locked
+build without a configured root returns `TEE_ERROR_ITEM_NOT_FOUND`.
+Neither failure returns certificate bytes.
+
+```sh
+/efw/bin/efw-dice-certs device root > reported-ca.der &&
+    sha256sum reported-ca.der
+```
+
+Compare the result with the enrollment CA digest obtained separately.
+Never install the reported certificate as a trust anchor based solely
+on this output. Linux can modify the output after it leaves OP-TEE.
 
 GET_DEVICE_CSR accepts only an output buffer for a DER PKCS#10 request
 (up to 2048 bytes). The TA chooses the P-256 DeviceID public key and
@@ -463,7 +506,7 @@ for the derived DeviceID under the TA's trusted enrollment root. Linux
 cannot supply that root through this interface. A missing certificate
 leaves leaf operations unavailable. CSR generation skips the file entirely.
 
-The other three commands take a value input with the role in field A and
+The three leaf commands take a value input with the role in field A and
 zero in field B.
 
 GET_IDENTITY takes one output buffer containing the 32-byte SHA-256 of the
@@ -503,7 +546,7 @@ invoke the session, an unbound image, or an invalid response stops the
 request before authorization. The client in Linux has no argument for
 boot measurements, owner or UDS.
 
-The ARM64 TA denies all four commands. Enrollment requires HUK provenance
+The ARM64 TA denies the four credential commands. Enrollment requires HUK provenance
 and authenticated boot. Leaf operations also require verified enrollment. The identity core checks the
 expected fingerprint on each signature request.
 No command permits exporting private keys, CDIs or issuer handles.
@@ -575,11 +618,10 @@ enrollment policy using a trusted clock.
 
 ### Remaining hardware requirements
 
-The installed runtime image reports the locked owner digest and keeps
-the identity TA closed. It predates the direct measurement client, CSR
-and evidence commands, per-session DeviceID certificate and enrollment
-root configuration. The direct client checks the locked record but
-cannot authenticate its original sender.
+The installed runtime checks the locked owner digest inside the identity
+TA and exposes the configured lab CA for inspection. The measurement
+client cannot authenticate the original sender of the record. Both
+enrollment and operational key authorization remain disabled.
 
 Before enabling the TA, authenticate the measurement sender and earlier
 boot stages, establish the HUK source and validate hardware isolation.

@@ -84,12 +84,15 @@ Path("uds").write_bytes(os.urandom(32))
 Path("record").write_bytes(record)
 Path("authority").write_bytes(authority)
 assert not Path("device.der").exists()
+trusted = Path("root.der").read_bytes()
+assert get("device", "root") == trusted
 seed = Path("uds").read_bytes()
 for missing in (None, bytes(32), seed[:-1]):
     if missing is None:
         Path("uds").unlink()
     else:
         Path("uds").write_bytes(missing)
+    assert get("device", "root") == trusted
     failed = subprocess.run(["./core-certs", "device", "csr"], capture_output=True)
     assert failed.returncode == 1 and not failed.stdout
 Path("uds").write_bytes(seed)
@@ -98,7 +101,7 @@ assert spki(x509.load_der_x509_csr(get("device", "csr"))) == spki(device)
 print("PASS DeviceID CSR before enrollment, signature, stable key and missing UDS rejection", flush=True)
 for fault in ("open", "invoke", "pending", "disabled", "reserved", "unbound", "oversize"):
     setting = "EFW_TEST_OPEN_FAIL" if fault == "open" else "EFW_TEST_STATUS"
-    for args in (("tls", "leaf"), ("device", "csr")):
+    for args in (("tls", "leaf"), ("device", "csr"), ("device", "root")):
         failed = subprocess.run(["./core-certs", *args], capture_output=True,
                                 env={**os.environ, setting: fault})
         assert failed.returncode == 1 and not failed.stdout, fault
@@ -186,6 +189,8 @@ Path("saved.der").rename(public)
 print("PASS DeviceID certificate reader rejects malformed files and CSR stays independent", flush=True)
 # Replacing both public files must never replace the compiled trust anchor.
 Path("root.der").write_bytes(Path("other.der").read_bytes())
+assert get("device", "root") == trusted
+print("PASS locked TA returns the compiled public root independently of UDS and Linux files")
 assert get("tls", "leaf") == Path("leaf.pem").read_bytes()
 enroll("other")
 denied = subprocess.run(["./core-certs", "tls", "leaf"], capture_output=True)

@@ -19,3 +19,7 @@ rc=0
 ./core-certs tls leaf >unexpected.pem || rc=$?
 test "$rc" -eq 1 && test ! -s unexpected.pem || exit 1
 echo 'PASS no operational identity without an embedded enrollment root'
+rc=0
+./core-certs device root >unexpected.der || rc=$?
+test "$rc" -eq 1 && test ! -s unexpected.der || exit 1
+echo 'PASS unconfigured root returns item-not-found without output'

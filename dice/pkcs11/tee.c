@@ -11,7 +11,7 @@ static int invoke(unsigned command, unsigned role, TEEC_Operation *op)
     TEEC_Operation open_op = {0};
     uint8_t der[EFW_DEVICE_MAX];
     size_t size = 0;
-    if (command != EFW_GET_DEVICE_CSR) {
+    if (command != EFW_GET_DEVICE_CSR && command != EFW_GET_ENROLLMENT_ROOT) {
         if (!read_device_cert("/userdata/efw/device.der", der, &size))
             return 0;
         if (size) {
@@ -75,15 +75,25 @@ int get_evidence(unsigned role, const uint8_t fingerprint[32],
     return 1;
 }
 
-int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size)
+static int read_public(unsigned cmd, uint8_t *der, size_t capacity, size_t *size)
 {
     TEEC_Operation op = {0};
     *size = 0;
     op.paramTypes = TEEC_PARAM_TYPES(TEEC_MEMREF_TEMP_OUTPUT, TEEC_NONE, TEEC_NONE, TEEC_NONE);
-    op.params[0].tmpref = (TEEC_TempMemoryReference){der, EFW_CSR_MAX};
-    if (!invoke(EFW_GET_DEVICE_CSR, 0, &op) || !op.params[0].tmpref.size ||
-        op.params[0].tmpref.size > EFW_CSR_MAX)
+    op.params[0].tmpref = (TEEC_TempMemoryReference){der, capacity};
+    if (!invoke(cmd, 0, &op) || !op.params[0].tmpref.size ||
+        op.params[0].tmpref.size > capacity)
         return 0;
     *size = op.params[0].tmpref.size;
     return 1;
+}
+
+int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size)
+{
+    return read_public(EFW_GET_DEVICE_CSR, der, EFW_CSR_MAX, size);
+}
+
+int get_enrollment_root(uint8_t der[EFW_ROOT_MAX], size_t *size)
+{
+    return read_public(EFW_GET_ENROLLMENT_ROOT, der, EFW_ROOT_MAX, size);
 }

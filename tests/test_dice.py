@@ -249,15 +249,22 @@ class StatusTests(unittest.TestCase):
                           f"Could not find private key from pkcs11:token=EFW-DICE;object={role};type=private",
                           "sign=1"])
         lines.append("boot")
-        with patch.object(probe, "RUNTIME_RECORD", sha256(record).hexdigest()):
-            probe.verify_runtime(lines, "boot")
-            for i in range(len(lines)):
-                bad = lines.copy()
+        for profile in (probe.PREVIOUS, probe.CURRENT):
+            pins = profile._replace(record=sha256(record).hexdigest())
+            expected = lines.copy()
+            if pins.ca:
+                expected[2] = "PASS identity TA denied enrollment and all three operations for both roles"
+                expected[-1:-1] = [pins.ca + "  -", "DICE enrollment request unavailable", "csr=1",
+                                   "DICE identity unavailable or malformed", "tls-evidence=1",
+                                   "DICE identity unavailable or malformed", "challenge-evidence=1"]
+            probe.verify_runtime(expected, "boot", pins)
+            for i in range(len(expected)):
+                bad = expected.copy()
                 bad[i] = "unexpected"
                 with self.assertRaises(ValueError):
-                    probe.verify_runtime(bad, "boot")
+                    probe.verify_runtime(bad, "boot", pins)
             with self.assertRaises(ValueError):
-                probe.verify_runtime(["ff"*280]*2 + lines[2:], "boot")
+                probe.verify_runtime(["ff"*280]*2 + expected[2:], "boot", pins)
 
     def test_runtime_stops_on_partition_mismatch(self):
         with patch.object(probe, "checked_boot", return_value=("boot", [])), \

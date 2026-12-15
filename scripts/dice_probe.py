@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 SERIAL = "49bb4dccb88f6d4d"
@@ -226,19 +227,42 @@ cat /proc/sys/kernel/random/boot_id""").splitlines()
     return boot, info
 
 
-# Signed d66f3b5 runtime image. These pins apply only to this lab build.
-RUNTIME_UBOOT = "169d3b1b138b884581cae6adf01b7067b72711d58d62fe040d35395b31d7626f"
-RUNTIME_VROOT = "25c488a2031526c04a7dd056826bf2e6f78c8156b280f6793e356d840872639f"
-RUNTIME_RECORD = "58dee83b57aa109cf79c15eaeea473e2231ad14a86a57caaed55f6c4f5ea1749"
+class RuntimePins(NamedTuple):
+    uboot: str
+    vroot: str
+    record: str
+    partitions: tuple
+    ca: str = ""
 
 
-def runtime_boot():
-    boot, _ = checked_boot("4.11", RUNTIME_UBOOT, RUNTIME_VROOT)
-    for name, size, pin in (
+# Pin each signed build explicitly. Never infer trust from board output.
+PREVIOUS = RuntimePins(
+    "169d3b1b138b884581cae6adf01b7067b72711d58d62fe040d35395b31d7626f",
+    "25c488a2031526c04a7dd056826bf2e6f78c8156b280f6793e356d840872639f",
+    "58dee83b57aa109cf79c15eaeea473e2231ad14a86a57caaed55f6c4f5ea1749",
+    (
         ("boot", 49176576, "922e146ac46f5b482afe618cbda22f155f3f2ff3a32e005dfa68a558467b93c3"),
         ("recovery", 55597056, "773395909c328a073d819acb6e2677f3e4b8f8c8604115c51aee9d618d9fdd3e"),
         ("rootfs", 663732224, "e5cb0fc7ba545b0a2841de7256028a4987039b4fbed4fb3ad50ac7d1edf82069"),
-    ):
+    ),
+)
+
+CURRENT = RuntimePins(
+    "27a2dced822b7fb61c30a4f64dda33e7445a858e9e65604232dc8b9b6d6ce388",
+    "c943b1c290a980b6a0624b8a7b6878dad6c12db8094afe9143aea1571d06d1f4",
+    "7d58325613a39073a42e9a894c6f80559a67e79d0b3cdc631e822c0342c338af",
+    (
+        ("boot", 49176576, "dad15df6ec1f9358f83f5c8b9d9fb8dbc019c994ddd8d3fb2a3980b4d74ac928"),
+        ("recovery", 55597056, "2034acb9a0875837a5626e6e1397e9dcaa698b8b89529c5ea9b338d0020c61aa"),
+        ("rootfs", 663732224, "2d53f899220ea8475ea7dd3b8be97e85f497bfd0506470b5843325bc13fc4711"),
+    ),
+    "375219a4b7d059cd52a7c145688a3200ec98d66287c57e24934f157d764fce3e",
+)
+
+
+def runtime_boot(pins):
+    boot, _ = checked_boot("4.11", pins.uboot, pins.vroot)
+    for name, size, pin in pins.partitions:
         result = board(f"head -c {size} /dev/block/by-name/{name} | sha256sum")
         check(result == pin + "  -", "Unexpected partition: " + name)
     check(board("cat /proc/sys/kernel/random/boot_id") == boot, "Boot changed during readback")
@@ -246,25 +270,31 @@ def runtime_boot():
     return boot
 
 
-def verify_runtime(lines, boot):
+def verify_runtime(lines, boot, pins):
     check(len(lines) >= 3 and lines[-1] == boot, "Incomplete runtime check or boot changed")
     check(lines[0] == lines[1] and re.fullmatch("[0-9a-f]{560}", lines[0]) and
-          sha256(bytes.fromhex(lines[0])).hexdigest() == RUNTIME_RECORD,
+          sha256(bytes.fromhex(lines[0])).hexdigest() == pins.record,
           "Unexpected OP-TEE measurements or owner")
-    check(lines[2] == "PASS identity TA denied both operations for both roles",
-          "Missing trusted application denial")
+    denial = ("PASS identity TA denied enrollment and all three operations for both roles"
+              if pins.ca else "PASS identity TA denied both operations for both roles")
+    check(lines[2] == denial, "Missing trusted application denial")
     expected = ["default", "version: 3.5.10", "status: active",
                 "pkcs11", "version: 1.3.0", "status: active", "pkcs11 @ pkcs11"]
     for role in ("tls", "challenge"):
         expected.extend(["DICE identity unavailable or malformed", "cert=1",
                          "Could not find private key from pkcs11:token=EFW-DICE;object=" +
                          role + ";type=private", "sign=1"])
+    if pins.ca:
+        expected.extend([pins.ca + "  -", "DICE enrollment request unavailable", "csr=1"])
+        for role in ("tls", "challenge"):
+            expected.extend(["DICE identity unavailable or malformed", role + "-evidence=1"])
     check(lines[3:-1] == expected, "Unexpected OpenSSL provider, certificate or key response")
 
 
-def runtime_test():
-    boot = runtime_boot()
-    lines = board("""cd /efw/bin
+def runtime_test(previous=False):
+    pins = PREVIOUS if previous else CURRENT
+    boot = runtime_boot(pins)
+    script = """cd /efw/bin
 timeout 10 ./efw-dice-status
 timeout 10 ./efw-dice-status
 timeout 10 ./efw-dice-denial
@@ -274,9 +304,20 @@ for role in tls challenge; do
     timeout 10 ./efw-dice-certs "$role" leaf 2>&1 || echo "cert=$?"
     echo test | timeout 10 ./openssl dgst -sha256 -sign "pkcs11:token=EFW-DICE;object=$role;type=private" 2>&1 || echo "sign=$?"
 done
-cat /proc/sys/kernel/random/boot_id""").splitlines()
-    verify_runtime(lines, boot)
-    print(f"Locked measurements and owner matched twice, SHA256 {RUNTIME_RECORD}")
+"""
+    if pins.ca:
+        script += """timeout 10 ./efw-dice-certs device root | sha256sum
+timeout 10 ./efw-dice-certs device csr 2>&1 || echo "csr=$?"
+for role in tls challenge; do
+    timeout 10 ./efw-dice-certs "$role" evidence 2>&1 || echo "$role-evidence=$?"
+done
+"""
+    lines = board(script + "cat /proc/sys/kernel/random/boot_id").splitlines()
+    verify_runtime(lines, boot, pins)
+    print(f"Locked measurements and owner matched twice, SHA256 {pins.record}")
+    if pins.ca:
+        print(f"Identity TA read the locked record, enrollment CA SHA256 {pins.ca}")
+        print("PASS seven TA denials, CSR and both evidence requests unavailable")
     print("PASS OpenSSL 3.5.10, PKCS#11 provider 1.3.0, TA denial and both unavailable roles")
 
 

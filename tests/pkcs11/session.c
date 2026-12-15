@@ -29,7 +29,7 @@ TEEC_Result TEEC_OpenSession(TEEC_Context *ctx, TEEC_Session *session, const TEE
 {
     const TEEC_UUID id = EFW_IDENTITY_UUID;
     assert(!memcmp(uuid, &id, sizeof(id)) && login == TEEC_LOGIN_PUBLIC && !data);
-    if (expected == EFW_GET_DEVICE_CSR) {
+    if (expected == EFW_GET_DEVICE_CSR || expected == EFW_GET_ENROLLMENT_ROOT) {
         assert(!op);
     } else {
         assert(op && op->paramTypes == TEEC_MEMREF_TEMP_INPUT);
@@ -63,6 +63,9 @@ int main(void)
     assert(!get_evidence(EFW_TLS, fp, evidence, &size));
     expected = EFW_GET_DEVICE_CSR;
     assert(!get_device_csr(der, &size));
-    assert(reads == 3 && opened == 4 && invoked == 4);
+    expected = EFW_GET_ENROLLMENT_ROOT;
+    uint8_t ca[EFW_ROOT_MAX];
+    assert(!get_enrollment_root(ca, &size));
+    assert(reads == 3 && opened == 5 && invoked == 5);
     return 0;
 }

@@ -44,7 +44,7 @@ TEE_Result TA_OpenSessionEntryPoint(uint32_t types, TEE_Param p[4], void **sessi
 
 /* Enrollment has no input parameters. Only the TA chooses the subject,
  * public key and bytes signed by DeviceID. */
-static TEE_Result enrollment_request(uint32_t types, TEE_Param p[4])
+static TEE_Result enrollment_request(uint32_t cmd, uint32_t types, TEE_Param p[4])
 {
     if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_OUTPUT, TEE_PARAM_TYPE_NONE,
                                  TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE))
@@ -54,15 +54,28 @@ static TEE_Result enrollment_request(uint32_t types, TEE_Param p[4])
     size_t capacity = p[0].memref.size, size = 0;
     TEE_Result rc = TEE_ERROR_ACCESS_DENIED;
     p[0].memref.size = 0;
-    if (!read_locked_boot(&in) || !authorize_enrollment(&in) ||
-        !device_request(in.uds, der, &size) || !size || size > sizeof(der))
+    const uint8_t *data = der;
+    if (!read_locked_boot(&in)) {
+        rc = TEE_ERROR_BAD_STATE;
         goto done;
+    }
+    if (cmd == EFW_GET_ENROLLMENT_ROOT) {
+        /* Public configuration only. Never consult caller storage or a UDS. */
+        data = enrollment_root(&size);
+        if (!data || !size || size > EFW_ROOT_MAX) {
+            rc = TEE_ERROR_ITEM_NOT_FOUND;
+            goto done;
+        }
+    } else if (!authorize_enrollment(&in) ||
+               !device_request(in.uds, der, &size) || !size || size > sizeof(der)) {
+        goto done;
+    }
     p[0].memref.size = size;
     if (capacity < size || !p[0].memref.buffer) {
         rc = TEE_ERROR_SHORT_BUFFER;
         goto done;
     }
-    memcpy(p[0].memref.buffer, der, size);
+    memcpy(p[0].memref.buffer, data, size);
     rc = TEE_SUCCESS;
 done:
     DiceClearMemory(NULL, sizeof(in), &in);
@@ -74,8 +87,8 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
                                       TEE_Param p[4])
 {
     const struct enrollment *cert = session;
-    if (cmd == EFW_GET_DEVICE_CSR)
-        return enrollment_request(types, p);
+    if (cmd == EFW_GET_DEVICE_CSR || cmd == EFW_GET_ENROLLMENT_ROOT)
+        return enrollment_request(cmd, types, p);
     if (cmd != EFW_GET_IDENTITY && cmd != EFW_SIGN_DIGEST && cmd != EFW_GET_EVIDENCE)
         return TEE_ERROR_NOT_SUPPORTED;
     int sign = cmd == EFW_SIGN_DIGEST;
@@ -107,7 +120,11 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
     TEE_Result rc = TEE_ERROR_ACCESS_DENIED;
     struct inputs in = {0};
     struct result *out = NULL;
-    if (!read_locked_boot(&in) || !authorize_identity(&in))
+    if (!read_locked_boot(&in)) {
+        rc = TEE_ERROR_BAD_STATE;
+        goto done;
+    }
+    if (!authorize_identity(&in))
         goto done;
     if (!cert)
         goto done;
