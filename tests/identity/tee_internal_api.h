@@ -20,3 +20,17 @@ typedef union {
 #define TEE_Malloc(n, hint) malloc(n)
 #define TEE_Free(p) free(p)
 #define TEE_GenerateRandom(p,n) abort()
+#define TEE_PARAM_TYPE_VALUE_OUTPUT 2
+#define TEE_HANDLE_NULL NULL
+#define TEE_TIMEOUT_INFINITE UINT32_MAX
+typedef struct {
+    uint32_t low;
+    uint16_t mid, high;
+    uint8_t node[8];
+} TEE_UUID;
+typedef void *TEE_TASessionHandle;
+TEE_Result TEE_OpenTASession(const TEE_UUID *, uint32_t, uint32_t, TEE_Param *,
+                             TEE_TASessionHandle *, uint32_t *);
+TEE_Result TEE_InvokeTACommand(TEE_TASessionHandle, uint32_t, uint32_t,
+                             uint32_t, TEE_Param *, uint32_t *);
+void TEE_CloseTASession(TEE_TASessionHandle);

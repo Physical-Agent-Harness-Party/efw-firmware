@@ -427,6 +427,14 @@ Inspecting its subject and issuer alone does not verify the evidence.
 The verifier must apply the signature, binding and claim checks below
 and establish freshness through the authenticated session or challenge.
 
+For each well-formed request, the TA opens a session to the measurement
+PTA and invokes EFW_DICE_BOUND_STATUS. It requires the locked phase,
+zero secondary status and exactly 280 bytes containing a version 1
+normal boot record and a nonzero owner digest. Failure to open or
+invoke the session, an unbound image, or an invalid response stops the
+request before authorization. The client in Linux has no argument for
+boot measurements, owner or UDS.
+
 The offline TA denies all three commands. Enabling it requires HUK provenance,
 authenticated boot and verified enrollment. The identity core checks the
 expected fingerprint on each signature request.
@@ -444,7 +452,9 @@ The two environments have different trust inputs.
 * The host test generates a temporary UDS, a profile-shaped measurement
   record, a firmware owner key and an enrollment CA. It signs a DeviceID
   CSR, validates attestation evidence and runs the OpenSSL tests with the
-  real Open-DICE-derived keys. This exercises the chain without claiming
+  real Open-DICE-derived keys. Identity lookup, evidence retrieval and
+  signing use the TA command dispatcher and its measurement client. A host
+  test double stands in for the measurement PTA. This exercises the chain without claiming
   that the inputs came from a physical device. The allocator uses the host
   heap and the host P-256 build omits OP-TEE-specific RSA code.
 * The ARM64 build uses the OP-TEE TA devkit, excludes the host inputs and
@@ -494,9 +504,10 @@ enrollment policy using a trusted clock.
 ### Remaining hardware requirements
 
 The installed runtime image reports the locked owner digest but keeps
-the identity TA closed. Before enabling it, consume the locked authority
-in the trusted authorization path. Authenticate
-the measurement sender and earlier boot stages, establish the HUK source
+the identity TA closed. It predates the direct TA measurement client and
+the evidence command. The direct client checks the locked record but
+cannot authenticate its original sender. Before enabling the TA,
+authenticate the measurement sender and earlier boot stages, establish the HUK source
 and validate hardware isolation. Provide a trusted enrollment root, a
-verified public enrollment certificate, and an evidence delivery path for
-the verifier. The target must never accept a Linux-supplied UDS.
+verified public enrollment certificate, and a way to deliver the exported
+evidence to the verifier. The target must never accept a Linux-supplied UDS.

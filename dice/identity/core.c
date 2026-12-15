@@ -156,13 +156,19 @@ static int leaf_sign(mbedtls_ecp_keypair *key, const uint8_t *digest, uint8_t *r
     return ok;
 }
 
-static int inputs_for_boot(const struct inputs *in, DiceInputValues *values)
+int valid_boot_record(const uint8_t *record, const uint8_t *authority)
 {
     static const uint8_t version_and_mode[8] = {1,0,0,0,1,0,0,0};
+    return !memcmp(record, version_and_mode, sizeof(version_and_mode)) &&
+           !memcmp(record + 12, (uint8_t[4]){0}, 4) &&
+           memcmp(authority, (uint8_t[EFW_AUTH_SIZE]){0}, EFW_AUTH_SIZE);
+}
+
+static int inputs_for_boot(const struct inputs *in, DiceInputValues *values)
+{
     static const char domain[] = "efw/dice/boot/v1";
     uint8_t code[sizeof(domain) + EFW_RECORD - EFW_PREFIX];
-    if (memcmp(in->record, version_and_mode, 8) || memcmp(in->record + 12, (uint8_t[4]){0}, 4) ||
-        !memcmp(in->authority, (uint8_t[64]){0}, 64) || !memcmp(in->uds, (uint8_t[32]){0}, 32))
+    if (!valid_boot_record(in->record, in->authority) || !memcmp(in->uds, (uint8_t[32]){0}, 32))
         return 0;
     memcpy(code, domain, sizeof(domain));
     memcpy(code + sizeof(domain), in->record + EFW_PREFIX, EFW_RECORD - EFW_PREFIX);

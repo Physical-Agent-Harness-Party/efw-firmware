@@ -14,7 +14,7 @@ void GetNameFromId(const uint8_t id[DICE_ID_SIZE], char name[54]);
 
 struct inputs {
     uint8_t uds[32];
-    uint8_t authority[64];
+    uint8_t authority[EFW_AUTH_SIZE];
     uint8_t record[EFW_RECORD];
     const uint8_t *root, *device;
     size_t root_len, device_len;
@@ -27,6 +27,8 @@ struct result {
     size_t evidence_len;
     uint8_t signature[64];
 };
+int valid_boot_record(const uint8_t *record, const uint8_t *authority);
+int read_locked_boot(struct inputs *in);
 int authorize_identity(struct inputs *in);
 int device_request(const uint8_t uds[32], uint8_t csr[CERT_MAX], size_t *n);
 int identity_run(const struct inputs *in, unsigned role, struct result *out,

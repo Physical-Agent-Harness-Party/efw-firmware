@@ -4,6 +4,31 @@
 #include "entry.c"
 #undef identity_random
 
+int get_identity(unsigned role, struct identity *out, size_t *size)
+{
+    TEE_Param p[4] = {0};
+    p[0].value.a = role;
+    p[1].memref.buffer = out;
+    p[1].memref.size = sizeof(*out);
+    TEE_Result rc = TA_InvokeCommandEntryPoint(NULL, EFW_GET_IDENTITY, 0x61, p);
+    *size = p[1].memref.size;
+    return rc == TEE_SUCCESS && *size <= sizeof(*out);
+}
+
+int sign_digest(unsigned role, const uint8_t fingerprint[32],
+                const uint8_t digest[32], uint8_t raw[64])
+{
+    TEE_Param p[4] = {0};
+    p[0].value.a = role;
+    p[1].memref.buffer = (void *)fingerprint;
+    p[2].memref.buffer = (void *)digest;
+    p[1].memref.size = p[2].memref.size = 32;
+    p[3].memref.buffer = raw;
+    p[3].memref.size = 64;
+    return TA_InvokeCommandEntryPoint(NULL, EFW_SIGN_DIGEST, 0x6551, p) == TEE_SUCCESS &&
+           p[3].memref.size == 64;
+}
+
 int get_evidence(unsigned role, const uint8_t fingerprint[32],
                  uint8_t der[EFW_EVIDENCE_MAX], size_t *size)
 {

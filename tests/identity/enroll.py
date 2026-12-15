@@ -84,6 +84,12 @@ Path("uds").write_bytes(os.urandom(32))
 Path("record").write_bytes(record)
 Path("authority").write_bytes(authority)
 device = enroll()
+for fault in ("open", "invoke", "pending", "disabled", "reserved", "unbound", "oversize"):
+    setting = "EFW_TEST_OPEN_FAIL" if fault == "open" else "EFW_TEST_STATUS"
+    failed = subprocess.run(["./core-certs", "tls", "leaf"], capture_output=True,
+                            env={**os.environ, setting: fault})
+    assert failed.returncode == 1 and not failed.stdout, fault
+print("PASS identity TA rejects measurement session, command, state and length failures", flush=True)
 evidence = subprocess.check_output(["./evidence", "cert"])
 assert evidence == subprocess.check_output(["./evidence", "cert"])
 subprocess.run(["./evidence", "stale"], check=True)

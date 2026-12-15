@@ -2,8 +2,17 @@
 #include <stdio.h>
 #include "entry.c"
 
+TEE_Result fixture_status(TEE_Param *p)
+{
+    uint8_t *reply = p[1].memref.buffer;
+    reply[0] = reply[4] = reply[EFW_RECORD] = 1;
+    return TEE_SUCCESS;
+}
+
 int main(void)
 {
+    struct inputs in = {0};
+    assert(read_locked_boot(&in) && in.authority[0] == 1);
     for (unsigned cmd = 1; cmd <= EFW_GET_EVIDENCE; ++cmd) {
         for (unsigned role = 1; role <= 2; ++role) {
             uint8_t buf[sizeof(struct identity)], digest[32] = {0};

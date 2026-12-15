@@ -1,5 +1,6 @@
 // Offline tests only. The test UDS, authority and enrollment are in tmpfs.
 #include <stdio.h>
+#include <tee_internal_api.h>
 #include <sys/random.h>
 #include "core.h"
 
@@ -26,40 +27,43 @@ int authorize_identity(struct inputs *in)
     in->device = device;
     in->root_len = read_file("root.der", root, sizeof(root));
     in->device_len = read_file("device.der", device, sizeof(device));
-    return read_file("uds", in->uds, 32) == 32 &&
-           read_file("record", in->record, EFW_RECORD) == EFW_RECORD &&
-           read_file("authority", in->authority, 64) == 64;
+    return read_file("uds", in->uds, 32) == 32;
 }
 
+TEE_Result fixture_status(TEE_Param *p)
+{
+    uint8_t *reply = p[1].memref.buffer;
+    if (read_file("record", reply, EFW_RECORD) != EFW_RECORD ||
+        read_file("authority", reply + EFW_RECORD, EFW_AUTH_SIZE) != EFW_AUTH_SIZE)
+        return TEE_ERROR_ACCESS_DENIED;
+    const char *fault = getenv("EFW_TEST_STATUS");
+    if (!fault)
+        return TEE_SUCCESS;
+    if (!strcmp(fault, "invoke"))
+        return TEE_ERROR_NOT_SUPPORTED;
+    if (!strcmp(fault, "pending"))
+        p[0].value.a = EFW_PENDING;
+    if (!strcmp(fault, "disabled"))
+        p[0].value.a = EFW_DISABLED;
+    if (!strcmp(fault, "reserved"))
+        p[0].value.b = 1;
+    if (!strcmp(fault, "unbound"))
+        p[1].memref.size = EFW_RECORD;
+    if (!strcmp(fault, "oversize"))
+        p[1].memref.size++;
+    return TEE_SUCCESS;
+}
+
+#ifdef HOST_TOOL
 static int execute(unsigned role, struct result *out, const uint8_t *fp, const uint8_t *digest)
 {
     struct inputs in = {0};
-    int rc = authorize_identity(&in) && identity_run(&in, role, out, fp, digest);
+    int rc = read_locked_boot(&in) && authorize_identity(&in) &&
+             identity_run(&in, role, out, fp, digest);
     DiceClearMemory(NULL, sizeof(in), &in);
     return rc;
 }
 
-int get_identity(unsigned role, struct identity *out, size_t *size)
-{
-    struct result r;
-    if (!execute(role, &r, NULL, NULL))
-        return 0;
-    *out = r.id;
-    *size = r.size;
-    return 1;
-}
-
-int sign_digest(unsigned role, const uint8_t fingerprint[32],
-                const uint8_t digest[32], uint8_t raw[64])
-{
-    struct result r;
-    if (!execute(role, &r, fingerprint, digest))
-        return 0;
-    memcpy(raw, r.signature, 64);
-    return 1;
-}
-
-#ifdef HOST_TOOL
 int main(int argc, char **argv)
 {
     if (argc != 2)

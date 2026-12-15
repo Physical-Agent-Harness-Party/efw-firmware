@@ -11,7 +11,7 @@ make -s -C identity TA_SIGN_KEY="$PWD/ta.key" O="$PWD/obj" CROSS_COMPILE="$cross
     TA_DEV_KIT_DIR="$PWD/kit/export-ta_arm64"
 elf=obj/2cd310e8-1841-4915-b98c-a87e4794a2dd.elf
 "${cross}nm" "$elf" >symbols
-for symbol in DiceMainFlow identity_run authorize_identity TA_InvokeCommandEntryPoint; do
+for symbol in DiceMainFlow identity_run read_locked_boot authorize_identity TA_InvokeCommandEntryPoint; do
     grep " T $symbol$" symbols
 done
 if grep -E 'fixture|host_inputs|rockchip_otp_write|rpmb' symbols; then exit 1; fi

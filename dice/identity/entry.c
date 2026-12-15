@@ -55,7 +55,7 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
     TEE_Result rc = TEE_ERROR_ACCESS_DENIED;
     struct inputs in = {0};
     struct result *out = NULL;
-    if (!authorize_identity(&in))
+    if (!read_locked_boot(&in) || !authorize_identity(&in))
         goto done;
     out = TEE_Malloc(sizeof(*out), 0);
     if (!out) {
