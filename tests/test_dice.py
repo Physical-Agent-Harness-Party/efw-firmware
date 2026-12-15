@@ -170,6 +170,34 @@ class UpstreamPolicy(unittest.TestCase):
 
 
 class BootTests(unittest.TestCase):
+    def test_uboot_alternate_handlers(self):
+        from dice.uboot import EXITS, verify_exits
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            config = ('CONFIG_ROCKCHIP_CMD=""\nCONFIG_CONSOLE_DISABLE_CLI=y\n'
+                      'CONFIG_ROCKCHIP_FIT_NO_OTP=y\nCONFIG_FIT_SIGNATURE=y\n'
+                      'CONFIG_CMD_BOOT_FIT=y\nCONFIG_ENV_IS_NOWHERE=y\n')
+            (work / ".config").write_text(config)
+            call = "4: 94000000 bl 800 <efw_disable_boot>"
+            bodies = [f"0000 <{handler}>:\n 0: a9bf7bfd stp x29, x30, [sp, #-16]!\n {call}\n"
+                      for handler, _ in EXITS.values()]
+            self.assertEqual(len(bodies), 5)
+            asm = work / "uboot.asm"
+            asm.write_text("\n".join(bodies))
+            verify_exits(work)
+            for i, body in enumerate(bodies):
+                for wrong in ("", body + "\n" + body,
+                              body.replace(call, "4: 94000000 bl 810 <usb_gadget_initialize>\n " + call),
+                              body.replace(call, "4: b9000001 str w1, [x0]\n " + call)):
+                    asm.write_text("\n".join(bodies[:i] + [wrong] + bodies[i+1:]))
+                    with self.assertRaises(ValueError):
+                        verify_exits(work)
+            asm.write_text("\n".join(bodies))
+            for wrong in (config.replace("DISABLE_CLI=y", "DISABLE_CLI=n"), config + "CONFIG_CMD_GO=y\n"):
+                (work / ".config").write_text(wrong)
+                with self.assertRaises(ValueError):
+                    verify_exits(work)
+
     def test_shared_memory_abi(self):
         with tempfile.TemporaryDirectory() as tmp:
             includes = Path(tmp) / "optee_include"

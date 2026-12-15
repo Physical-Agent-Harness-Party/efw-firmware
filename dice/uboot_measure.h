@@ -22,13 +22,22 @@ static void efw_transfer(u32 index, const u8 *data)
 		panic("EFW: secure measurement handoff failed");
 }
 
+/* Independent of the FIT selection state, which is reset on every load. */
+static bool efw_alternate_boot;
+
+void efw_disable_boot(void)
+{
+	efw_transfer(0xffffffff, NULL);
+	efw_alternate_boot = true;
+	puts("EFW: measurements disabled for this boot\n");
+}
+
 void efw_seal_boot(const void *fit)
 {
 	unsigned int i;
 
-	if (!fit || fit != efw_boot.verified || !efw_boot.normal) {
-		efw_transfer(0xffffffff, NULL);
-		puts("EFW: measurements disabled for this boot\n");
+	if (efw_alternate_boot || !fit || fit != efw_boot.verified || !efw_boot.normal) {
+		efw_disable_boot();
 		return;
 	}
 	for (i = 0; i < 10; ++i)

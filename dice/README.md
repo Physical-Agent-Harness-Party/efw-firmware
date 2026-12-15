@@ -278,6 +278,22 @@ At the real ARM64 Linux jump, the verified normal boot sends ten ordered
 an unverified FIT or an unknown mode on this path sends a disable request.
 U-Boot halts on rejection or return from the committed kernel.
 
+The lab build also disables measurements on entry to `download`,
+`rockusb`, `fastboot`, `ums` and `rbrom`. The build checks the generated
+ARM64 code for each handler before packaging. Only stack saves and
+register moves may precede the call to `efw_disable_boot`. The profile
+requires the interactive console to be disabled, a nonpersistent
+environment and signed storage FIT boot. USB disk boot, DFU and the
+`go` command are excluded from this configuration.
+
+A download command can enter RockUSB and fall back to a BootROM reset.
+Once disabled, OP-TEE accepts repeated disable requests with an all-zero
+payload and rejects all measurement updates. A locked record rejects
+disable requests. If a command returns and U-Boot selects a new FIT,
+U-Boot remembers the alternate path independently of the FIT and sends
+disable again at the Linux handoff. This covers only this U-Boot instance.
+The earlier board images predate these command checks.
+
 The OP-TEE core serializes updates and rejects changes once locked or
 disabled. A malformed pending request disables the record. The read-only
 PTA `324f78c7-72eb-4bb1-8227-909452db6711` accepts command 0 with a value
@@ -289,8 +305,8 @@ Unbound builds reject command 1. The public digest does not enable any
 credential, authenticate the caller or program OTP.
 
 This experiment has no signing command. Matching public digests alone
-cannot establish who sent them. Before authorizing keys, verify all paths
-to untrusted execution, including alternate boot and fastboot, prevent
+cannot establish who sent them. Before authorizing keys, verify remaining
+paths to untrusted execution and test alternate modes on hardware. Prevent
 late initialization after a secure-world restart, and validate the
 hardware isolation and entropy source. The lab SVN provides no rollback
 protection. A signed security version and verifier policy are still needed.

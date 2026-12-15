@@ -29,6 +29,10 @@ static inline int efw_accept(struct efw_state *s, const unsigned char *reference
 {
 	static const unsigned char zeros[16] = { 0 };
 
+	/* The download handler may call RockUSB and then fall back to ROM. */
+	if (s->phase == EFW_DISABLED && index == EFW_DISABLE &&
+	    !memcmp(data, zeros, sizeof(zeros)))
+		return 0;
 	if (s->phase != EFW_PENDING)
 		return -1;
 	if (index == EFW_DISABLE && !memcmp(data, zeros, 16)) {

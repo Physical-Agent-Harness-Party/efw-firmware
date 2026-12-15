@@ -113,7 +113,7 @@ def build(profile, source, workspace, download_cache, jobs,
         install(sdk)
         if dice_uboot:
             sys.path.insert(0, str(HERE.parent / "dice"))
-            from uboot import adapt
+            from uboot import adapt, verify_exits
             adapt(sdk)
             os.environ["EFW_DICE_UBOOT"] = "1"
     config = CONFIG[profile]
@@ -138,6 +138,7 @@ def build(profile, source, workspace, download_cache, jobs,
         with (workspace / "uboot.asm").open("xb") as out:
             subprocess.run([cross / "aarch64-none-linux-gnu-objdump", "-d", uboot / "u-boot"],
                            stdout=out, check=True)
+        verify_exits(workspace)
         return
     stage = workspace/".result"
     stage.mkdir()
