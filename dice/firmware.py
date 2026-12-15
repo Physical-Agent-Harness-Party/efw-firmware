@@ -9,9 +9,9 @@ import owner
 VENDOR = "76eeb0b48d3dbbbbac7988355de4d07a6d0bc71fbbe880333fffba9afb7b7e6b"
 
 
-def replace(base, pin, work):
-    owner.require((work / "otp-policy").read_text() == "readonly\n",
-                  "Lab firmware requires read-only OTP")
+def replace(base, pin, work, mode="readonly"):
+    owner.require(mode in ("readonly", "factory") and
+                  (work / "otp-policy").read_text() == mode + "\n", "Unexpected lab OTP policy")
     owner.settings(base, pin)
     blobs = owner.unpack_fit(base / "inputs/uboot.itb", owner.FIRM, scratch=work)
     owner.require(owner.sha(gzip.decompress(blobs["optee"])).hex() == VENDOR,
@@ -30,6 +30,9 @@ def replace(base, pin, work):
     raw = (work / "tee-raw.bin").read_bytes()
     owner.require(0 < len(raw) <= 2 << 20, "Unsafe BL32 size")
     frame = work / "dice-authority.bin"
+    owner.require((b"EFW HUK WAIT " in raw) == (mode == "factory"), "Wrong UART provisioning mode")
+    if mode == "factory":
+        owner.require(frame.exists(), "Factory requires owner binding")
     owner.require(owner.embedded_authority(raw) == (frame.read_bytes() if frame.exists() else None),
                   "Compiled DICE authority mismatch")
     blobs["optee"] = gzip.compress(raw, mtime=0)
@@ -49,4 +52,4 @@ def replace(base, pin, work):
 
 
 if __name__ == "__main__":
-    replace(Path("/base"), sys.argv[1], Path("/work/tmp/out"))
+    replace(Path("/base"), sys.argv[1], Path("/work/tmp/out"), sys.argv[2] if len(sys.argv) > 2 else "readonly")

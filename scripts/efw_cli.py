@@ -211,6 +211,10 @@ def dice_firmware(args):
             "--enrollment-ca requires --identity-runtime")
     require(not args.lab_identity or (args.identity_runtime and args.enrollment_ca),
             "--lab-identity requires --identity-runtime and --enrollment-ca")
+    if args.factory_token_sha256 is not None:
+        require(not args.identity_runtime and authority and
+                re.fullmatch("[0-9a-f]{64}", args.factory_token_sha256),
+                "Factory requires an owner, no identity runtime and a lowercase SHA256 token digest")
     ca = enrollment_ca(args.enrollment_ca) if args.enrollment_ca is not None else None
     if authority is not None:
         require(re.fullmatch("[0-9a-fA-F]{128}", authority) and int(authority, 16),
@@ -226,11 +230,14 @@ def dice_firmware(args):
             dest = dice_probe.build(bundle, pin, authority, early=runtime)
             runtime.rename(dest / "runtime")
         else:
-            dest = dice_probe.build(bundle, pin, authority)
+            dest = dice_probe.build(bundle, pin, authority, factory=args.factory_token_sha256)
         (bundle / "SHA256SUMS").unlink()
         manifest(bundle)
         bundle.rename(dest / "owner")
-    print("Lab firmware for boot testing only. BL32 OTP provisioning is disabled.")
+    if args.factory_token_sha256:
+        print("WARNING factory BL32 can irreversibly program HUK with pre-Linux UART authorization")
+    else:
+        print("Lab firmware for boot testing only. BL32 OTP provisioning is disabled.")
     print(f"Lab bundle: {dest / 'owner'}\nLab manifest SHA256: {digest(dest / 'owner/SHA256SUMS')}")
 
 
@@ -307,6 +314,8 @@ def main(argv=None):
     firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
     firmware.add_argument("--identity-runtime", action="store_true",
                           help="package OpenSSL, the PKCS#11 module and the identity TA (disabled by default)")
+    firmware.add_argument("--factory-token-sha256",
+                          help="build a separate UART-gated HUK provisioning image (digest only)")
     firmware.add_argument("--lab-identity", action="store_true",
                           help="allow hardware identity in a controlled lab with trusted early boot")
     firmware.add_argument("--enrollment-ca", type=Path,

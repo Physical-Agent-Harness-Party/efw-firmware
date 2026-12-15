@@ -39,7 +39,11 @@ def fetch(cache, name, url, expected):
             download.rename(cache / name)
 
 
-def build(base=None, pin=None, authority=None, *, early=None):
+def build(base=None, pin=None, authority=None, *, early=None, factory=None):
+    if factory is not None:
+        check(base is not None and authority and early is None and
+              re.fullmatch("[0-9a-f]{64}", factory), "Invalid factory build")
+    policy = "factory" if factory else "readonly" if base is not None else "huk-only"
     src = ROOT / "dice"
     cache = ROOT / "cache"
     check(cache.is_dir() and not cache.is_symlink(), "Run ./efw setup first")
@@ -75,12 +79,12 @@ def build(base=None, pin=None, authority=None, *, early=None):
         subprocess.run(runtime + refs + ["-v", f"{ROOT}/sdk:/work/sdk:ro",
                                   "-v", f"{cache}:/work/cache:ro",
                                   IMAGE, "/probe/build.sh", "/work/tmp/out",
-                                  "readonly" if base is not None else "huk-only", pin or "", authority or "",
-                                  "early" if early else ""], check=True)
+                                  policy, pin or "", authority or "",
+                                  "early" if early else "", factory or ""], check=True)
         if base is not None:
             subprocess.run(runtime + ["-v", f"{base}:/base:ro", "-v", f"{boot}:/boot-lab:ro",
                                       "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
-                                      IMAGE, "python3", "-I", "/probe/firmware.py", pin], check=True)
+                                      IMAGE, "python3", "-I", "/probe/firmware.py", pin, policy], check=True)
         if base is None:
             dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
         for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy", "otp-policy.asm", "platform.asm"):

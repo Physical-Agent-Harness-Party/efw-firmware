@@ -14,7 +14,7 @@
 #define memzero_explicit(p,n) memset(p,0,n)
 typedef int TEE_Result;
 enum { TEE_SUCCESS, TEE_ERROR_BAD_PARAMETERS, TEE_ERROR_SECURITY,
-       TEE_ERROR_NO_DATA, TEE_ERROR_OUT_OF_MEMORY };
+       TEE_ERROR_NO_DATA, TEE_ERROR_ACCESS_DENIED, TEE_ERROR_OUT_OF_MEMORY };
 struct tee_hw_unique_key { uint8_t data[16]; };
 static struct tee_hw_unique_key *huk;
 static uint32_t otp[4];
@@ -56,6 +56,9 @@ static int rockchip_otp_write_secure(const uint32_t *in, unsigned index, unsigne
     return 0;
 }
 
+#ifdef FACTORY_TEST
+#include "factory_uart.h"
+#endif
 #include "patched.h"
 
 static void reset(void)
@@ -80,6 +83,40 @@ static void reject(unsigned attempts)
 int main(void)
 {
     struct tee_hw_unique_key key = {0};
+#ifdef FACTORY_TEST
+    memset(stream, 'a', sizeof(stream));
+    SHA256(stream, 64, factory_pin);
+    reject(0);
+    assert(!reads && !writes);
+    for (unsigned i = 0; i <= 65; ++i) {
+        if (i == 64)
+            continue;
+        reset();
+        cursor = ticks = 0;
+        available = i;
+        efw_factory_boot();
+        assert(!writes && !huk_attempted);
+    }
+    available = 64;
+    for (unsigned i = 0; i < 6; ++i) {
+        reset();
+        cursor = ticks = 0;
+        pending = i == 0;
+        stream[20] = i == 1 ? 'b' : i == 2 ? 'Z' : 'a';
+        rng_error = i == 3;
+        if (i == 4) otp[2] = 1;
+        if (i == 5) fault_read = 1;
+        efw_factory_boot();
+        assert(!writes && !huk_attempted);
+    }
+    reset();
+    cursor = ticks = 0;
+    efw_factory_boot();
+    assert(writes == 1 && reads == 3 && huk_attempted);
+    efw_factory_boot();
+    reject(1);
+    return 0;
+#else
     for (unsigned mask = 1; mask < 15; mask++) {
         reset();
         for (unsigned i = 0; i < 4; i++)
@@ -130,4 +167,5 @@ int main(void)
     reject(0);
 #endif
     reset();
+#endif
 }

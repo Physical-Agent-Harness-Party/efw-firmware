@@ -33,6 +33,15 @@ class Runtime(unittest.TestCase):
                 efw_cli.dice_firmware(Namespace(identity_runtime=True, owner_spki_sha512="a"*128,
                                                lab_identity=True, enrollment_ca=None))
 
+    def test_factory_is_separate(self):
+        with patch.object(efw_cli, "select_bundle", return_value=(ROOT, "pin")):
+            for runtime, owner, token in ((True, "a"*128, "b"*64),
+                                          (False, None, "b"*64), (False, "a"*128, "")):
+                with self.assertRaisesRegex(ValueError, "Factory requires"):
+                    efw_cli.dice_firmware(Namespace(identity_runtime=runtime, owner_spki_sha512=owner,
+                                                   enrollment_ca=None, lab_identity=False,
+                                                   factory_token_sha256=token))
+
     def test_ca_file(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "cert"

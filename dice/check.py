@@ -33,6 +33,11 @@ def validate(config, symbols, link_map, policy="huk-only"):
         for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk", "provision_blank_huk"):
             if name in symbols or name in link_map:
                 raise ValueError("Unexpected OTP provisioning code " + name)
+    elif policy == "factory":
+        expected_options.update(CFG_CORE_DYN_SHM="n", CFG_EXTERNAL_DT="n", CFG_NS_VIRTUALIZATION="n")
+        required.extend(("rockchip_otp_write_secure", "rockchip_otp_read_secure", "efw_measure_smc"))
+        if " t efw_factory_boot" not in symbols or "generate_huk" in symbols:
+            raise ValueError("Invalid factory OP-TEE entry")
     elif policy == "huk-only":
         required.append("rockchip_otp_write_secure")
     else:

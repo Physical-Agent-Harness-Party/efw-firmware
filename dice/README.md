@@ -198,6 +198,32 @@ establish hardware DDR protection or authenticate the running BL32.
 
 This exercises packaging and signatures only. No DICE identity is issued.
 
+## Temporary factory firmware
+
+The factory image is a separate, irreversible provisioning tool. Keep it
+off deployed boards. `--factory-token-sha256` accepts a SHA-256 digest of
+a fresh random 64-character lowercase hexadecimal authorization string.
+It requires the signing owner digest and excludes the identity runtime.
+The authorization string is independent of the HUK and must stay private.
+Only the RK3588 secure TRNG generates HUK material.
+
+In this profile, ordinary HUK requests fail. Only the OP-TEE final boot
+callback can program the four upstream HUK words. Before U-Boot or Linux
+runs, that callback checks for a successful all-zero read and exercises
+the TRNG. It waits up to 12 seconds for the exact authorization on the
+physical UART. Missing or rejected input skips provisioning. No raw OTP
+command is exposed to Linux. The normal boot measurement becomes available
+later. This design assumes physical control and separate authentication
+of the factory image and board. Rockchip's public field list confirms
+separation from the RSA hash but does not specify protection for this range.
+
+Verify a dry boot, all flashed partition hashes, UART build identifier
+and locked record before authorizing any operation. Treat interruption,
+timeout or missing full readback confirmation as indeterminate. Never
+automatically retry. Restore the signed read-only profile and verify
+identity persistence across boots before relying on the result.
+The boot-key hash, secure boot enable bits and eMMC RPMB are out of scope.
+
 ## Standalone probe only — irreversible first-use behavior
 
 Running the separate `probe-build` BL32 can permanently provision an empty HUK field, including

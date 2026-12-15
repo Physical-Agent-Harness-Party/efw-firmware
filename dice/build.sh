@@ -14,14 +14,18 @@ cd "$work/os"
 policy=$2
 options=()
 symbol=rockchip_otp_write_secure
-if [[ $policy == readonly ]]; then
+if [[ $policy == readonly || $policy == factory ]]; then
     options=(CFG_CORE_DYN_SHM=n CFG_EXTERNAL_DT=n)
     if [[ ${5:-} == early ]]; then
         [[ -n $4 ]]
         options+=(EARLY_TA_PATHS=/early/2cd310e8-1841-4915-b98c-a87e4794a2dd.stripped.elf CFG_EARLY_TA_COMPRESS=n)
     fi
-    symbol=tee_otp_get_hw_unique_key
+    if [[ $policy == readonly ]]; then symbol=tee_otp_get_hw_unique_key; fi
     platform=core/arch/arm/plat-rockchip
+    if [[ $policy == factory ]]; then
+        [[ -n $4 && -z ${5:-} && ${6:-} =~ ^[a-f0-9]{64}$ ]]
+        python3 -I /probe/factory_pin.py "$6" "$platform/factory_pin.h"
+    fi
     python3 -I /probe/measure.py "$3" "$out" "$4"
     cp "$out/expected.h" /probe/measure.{c,h} "$platform/"
     echo 'srcs-y += measure.c' >>"$platform/sub.mk"
@@ -40,7 +44,7 @@ make -s -j8 TA_PUBLIC_KEY="$keydir/public.pem" PLATFORM=rockchip-rk3588 CROSS_CO
     CFG_SYSTEM_PTA=y "${options[@]}" O="$work/bl32"
 "${cross}nm" "$work/bl32/core/tee.elf" >"$work/symbols"
 "${cross}objdump" -d --disassemble="$symbol" "$work/bl32/core/tee.elf" >"$out/otp-policy.asm"
-for fn in plat_init_soft_prng platform_secure_ddr_region; do
+for fn in plat_init_soft_prng platform_secure_ddr_region efw_factory_boot tee_otp_get_hw_unique_key; do
     "${cross}objdump" -d --disassemble="$fn" "$work/bl32/core/tee.elf"
 done >"$out/platform.asm"
 LC_ALL=C "${cross}readelf" -lW "$work/bl32/core/tee.elf" >"$out/segments.txt"
