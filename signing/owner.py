@@ -207,6 +207,38 @@ def public(cert, w):
     return n
 
 
+AUTH_START = b"EFW-DICE-SPKI-v1"
+AUTH_END = b"EFW-DICE-END--v1"
+AUTH_PATH = "inputs/dice-authority.bin"
+
+
+def authority_frame(record, spki):
+    require(len(record) == 216 and len(spki) == 64 and any(spki), "invalid DICE authority")
+    return AUTH_START + record + spki + AUTH_END
+
+
+def embedded_authority(raw):
+    if AUTH_START not in raw and AUTH_END not in raw:
+        return None
+    require(raw.count(AUTH_START) == raw.count(AUTH_END) == 1, "ambiguous DICE authority")
+    start = raw.index(AUTH_START) + len(AUTH_START)
+    body = raw[start:raw.index(AUTH_END)]
+    return authority_frame(body[:216], body[216:])
+
+
+def check_authority(bundle, raw, public_pem):
+    frame = embedded_authority(raw)
+    path = bundle / AUTH_PATH
+    if frame is None:
+        require(not os.path.lexists(path), "DICE authority missing from BL32")
+        return
+    require(path.resolve() == path and path.is_file() and path.read_bytes() == frame,
+            "DICE authority missing or different in signing bundle")
+    spki = run("openssl", "pkey", "-pubin", "-in", public_pem, "-outform", "DER")
+    require(frame[-len(AUTH_END)-64:-len(AUTH_END)] == hashlib.sha512(spki).digest(),
+            "DICE authority does not match owner certificate")
+
+
 def checkkey(path, n):
     require(ls(path, "/signature") == ["key-dev"] and get(path, KEY, "required") == "conf"
             and rawprop(path, KEY, "rsa,modulus") == n.to_bytes(256, "big")
@@ -226,6 +258,8 @@ def checkkey(path, n):
 def settings(b, manifest_hash=None):
     files=[*PINS,"tools/mkimage","tools/fit_check_sign",*("inputs/"+name for name in
            ("boot.img","recovery.img","uboot.itb","spl.dtb","spl-nodtb.bin","rootfs.img"))]
+    if os.path.lexists(b/AUTH_PATH):
+        files.append(AUTH_PATH)
     for rel in files:
         p = b/rel
         require(p.is_file() and p.resolve() == p, "requires local regular file: "+rel)
@@ -238,6 +272,7 @@ def settings(b, manifest_hash=None):
             h,rel=row.split("  ",1)
             require(re.fullmatch("[a-f0-9]{64}",h) and rel not in entries,"bad bundle manifest")
             entries[rel]=h
+        require((AUTH_PATH in entries) == (AUTH_PATH in files), "DICE authority manifest mismatch")
         for rel in files:
             require(entries.get(rel)==digest(b/rel).hex(),"bundle manifest mismatch: "+rel)
     for rel, value in PINS.items():
@@ -304,6 +339,8 @@ def sign(a,w):
     i = b/"inputs"
     settings(b,getattr(a,"manifest_sha256",None))
     n = public(a.cert,w)
+    blobs = unpack_fit(i/"uboot.itb",FIRM,scratch=w)
+    check_authority(b, gzip.decompress(blobs["optee"]), w/"public.pem")
     keys = w/"keys"
     keys.mkdir()
     run("openssl","rsa","-in",a.key,"-traditional","-out",keys/"dev.key")
@@ -313,7 +350,6 @@ def sign(a,w):
     pack = w/"pack"
     pack.mkdir()
     mk = b/"tools/mkimage"
-    blobs = unpack_fit(i/"uboot.itb",FIRM,scratch=w)
     ctl = w/"u.dtb"
     ctl.write_bytes(blobs["fdt"])
     spl = w/"spl.dtb"
@@ -532,6 +568,7 @@ def verify(a,w,image,expected=None):
     single.write_bytes(ub[:SLOT])
     coverage(single,FIRM)
     blobs=unpack_fit(single,FIRM,scratch=w)
+    check_authority(b, gzip.decompress(blobs["optee"]), w/"public.pem")
     for name,(_,_,_,comp) in FIRM.items():
         if comp=="gzip":
             require(rawprop(single,f"/images/{name}/digest","value")==sha(gzip.decompress(blobs[name])),
@@ -584,6 +621,8 @@ def main():
         for name in names:
             p.add_argument("--"+name,required=True,type=lambda s:P(s).absolute())
         if mode!="neutralize":
+            p.add_argument("--authority-policy-v1", action="store_true",
+                           help="launcher compatibility check, DICE authority policy is always enforced")
             p.add_argument("--manifest-sha256",help="independently authenticated SHA-256 of bundle SHA256SUMS")
     a=parser.parse_args()
     os.umask(0o077)

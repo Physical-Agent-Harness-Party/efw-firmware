@@ -37,7 +37,7 @@ def main():
                "--tmpfs", "/scratch:rw,exec,nosuid,nodev,size=8g,mode=1777"]
     command += mount(args.bundle, "/bundle")
     command += mount(args.cert, "/owner.crt")
-    options = [args.mode, "--bundle", "/bundle", "--cert", "/owner.crt",
+    options = [args.mode, "--authority-policy-v1", "--bundle", "/bundle", "--cert", "/owner.crt",
                "--manifest-sha256", args.manifest_sha256]
     if args.mode == "verify":
         command += mount(args.image, "/update.img")

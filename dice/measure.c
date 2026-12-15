@@ -6,7 +6,9 @@
 #include "measure.h"
 #include "expected.h"
 
-_Static_assert(sizeof(expected) == EFW_RECORD, "Bad measurement record");
+#define expected (reference + (EFW_BOUND ? 16 : 0))
+_Static_assert(sizeof(reference) == EFW_RECORD + EFW_BOUND * (32 + EFW_AUTH_SIZE),
+               "Bad measurement reference");
 static unsigned int lock = SPINLOCK_UNLOCK;
 static struct efw_state state;
 
@@ -35,7 +37,11 @@ static TEE_Result invoke(void *session __unused, uint32_t cmd, uint32_t types,
 	uint32_t saved = 0;
 	unsigned int phase = 0;
 
-	if (cmd != EFW_DICE_STATUS)
+	size_t size = EFW_RECORD;
+
+	if (cmd == EFW_DICE_BOUND_STATUS && EFW_BOUND)
+		size += EFW_AUTH_SIZE;
+	else if (cmd != EFW_DICE_STATUS)
 		return TEE_ERROR_NOT_SUPPORTED;
 	if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_OUTPUT,
 				    TEE_PARAM_TYPE_MEMREF_OUTPUT,
@@ -50,14 +56,14 @@ static TEE_Result invoke(void *session __unused, uint32_t cmd, uint32_t types,
 		p[1].memref.size = 0;
 		return TEE_SUCCESS;
 	}
-	if (p[1].memref.size < sizeof(expected)) {
-		p[1].memref.size = sizeof(expected);
+	if (p[1].memref.size < size) {
+		p[1].memref.size = size;
 		return TEE_ERROR_SHORT_BUFFER;
 	}
 	if (!p[1].memref.buffer)
 		return TEE_ERROR_BAD_PARAMETERS;
-	memcpy(p[1].memref.buffer, expected, sizeof(expected));
-	p[1].memref.size = sizeof(expected);
+	memcpy(p[1].memref.buffer, expected, size);
+	p[1].memref.size = size;
 	return TEE_SUCCESS;
 }
 

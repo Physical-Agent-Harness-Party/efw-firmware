@@ -24,7 +24,26 @@ configuration and control DTB. The command checks the repacked FIT and
 prints a separate lab owner directory and manifest pin.
 The default signing selection and latest standalone probe stay unchanged.
 
-For offline testing only, use those two printed values with the usual
+### Bind an owner public key
+
+For a DICE build, ask the signer for the SHA-512 digest of the DER
+SubjectPublicKeyInfo from the [owner certificate](../signing/README.md#sign-with-your-own-key).
+The builder only needs the public digest. Authenticate it separately from
+the signing handoff. A key change requires a new build.
+
+```sh
+./efw dice firmware --owner-spki-sha512 "$OWNER_SPKI_SHA512"
+```
+
+The command embeds the 216-byte boot reference and 64-byte digest together
+in BL32. The owner bundle includes that same framed record under
+`inputs/dice-authority.bin` and authenticates it through `SHA256SUMS`.
+The offline signer checks both copies against the owner's certificate.
+Run `./efw setup` to refresh older signing images before signing or export.
+Without this option the firmware remains a measurement-only experiment.
+The existing 4.11 hardware results below apply to that unbound variant.
+
+For offline testing only, use the printed lab bundle and pin with the usual
 [owner signing workflow](../signing/README.md).
 
 ```sh
@@ -177,7 +196,11 @@ The OP-TEE core serializes updates and rejects changes once locked or
 disabled. A malformed pending request disables the record. The read-only
 PTA `324f78c7-72eb-4bb1-8227-909452db6711` accepts command 0 with a value
 output and a memory output. The first value is 0 pending, 1 locked or 2
-disabled. Only locked returns the reference bytes.
+disabled. Only locked returns the reference bytes. Command 1 has the same
+parameter types and returns the 216-byte record followed by the 64-byte
+owner digest when locked. Pending and disabled states return zero bytes.
+Unbound builds reject command 1. The public digest does not enable any
+credential, authenticate the caller or program OTP.
 
 This experiment has no signing command. Matching public digests alone
 cannot establish who sent them. Before authorizing keys, verify all paths
@@ -385,9 +408,9 @@ enrollment policy using a trusted clock.
 
 ### Remaining hardware requirements
 
-The deployed measurement record does not contain the owner authority.
-Before enabling the TA, bind the intended signer to the firmware and
-verify its public key in both signing and package verification. Authenticate
+The deployed measurement image predates the optional authority binding.
+Before enabling the TA, require an owner-bound build and consume the
+locked authority in the trusted authorization path. Authenticate
 the measurement sender and earlier boot stages, establish the HUK source
 and validate hardware isolation. Provide a trusted enrollment root, a
 verified public enrollment certificate, and an evidence delivery path for

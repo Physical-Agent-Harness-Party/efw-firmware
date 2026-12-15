@@ -38,7 +38,7 @@ def fetch(cache, name, url, expected):
             download.rename(cache / name)
 
 
-def build(base=None, pin=None):
+def build(base=None, pin=None, authority=None):
     src = ROOT / "dice"
     cache = ROOT / "cache"
     check(cache.is_dir() and not cache.is_symlink(), "Run ./efw setup first")
@@ -71,7 +71,7 @@ def build(base=None, pin=None):
         subprocess.run(runtime + refs + ["-v", f"{ROOT}/sdk:/work/sdk:ro",
                                   "-v", f"{cache}:/work/cache:ro",
                                   IMAGE, "/probe/build.sh", "/work/tmp/out",
-                                  "readonly" if base is not None else "huk-only", pin or ""], check=True)
+                                  "readonly" if base is not None else "huk-only", pin or "", authority or ""], check=True)
         if base is not None:
             subprocess.run(runtime + ["-v", f"{base}:/base:ro", "-v", f"{boot}:/boot-lab:ro",
                                       "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
@@ -83,7 +83,13 @@ def build(base=None, pin=None):
             path.parent.mkdir(exist_ok=True)
             shutil.copy(Path(work) / "out" / name, path)
         if base is not None:
-            shutil.copyfile(Path(work) / "out/expected.bin", dest / "expected.bin")
+            expected = Path(work) / "out/expected.bin"
+            if authority:
+                frame = Path(work) / "out/dice-authority.bin"
+                check(frame.read_bytes() == b"EFW-DICE-SPKI-v1" + expected.read_bytes() +
+                      bytes.fromhex(authority) + b"EFW-DICE-END--v1", "Wrong DICE authority")
+                shutil.copyfile(frame, base / "inputs/dice-authority.bin")
+            shutil.copyfile(expected, dest / "expected.bin")
             shutil.copyfile(Path(work) / "out/uboot.itb", base / "inputs/uboot.itb")
             return dest
         print("Lab BL32 only. First use may permanently provision a blank HUK. Do not flash.")

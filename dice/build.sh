@@ -18,7 +18,7 @@ if [[ $policy == readonly ]]; then
     options=(CFG_CORE_DYN_SHM=n CFG_EXTERNAL_DT=n)
     symbol=tee_otp_get_hw_unique_key
     platform=core/arch/arm/plat-rockchip
-    python3 -I /probe/measure.py "$3" "$out"
+    python3 -I /probe/measure.py "$3" "$out" "$4"
     cp "$out/expected.h" /probe/measure.{c,h} "$platform/"
     echo 'srcs-y += measure.c' >>"$platform/sub.mk"
 fi

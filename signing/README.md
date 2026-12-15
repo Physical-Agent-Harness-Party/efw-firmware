@@ -62,6 +62,28 @@ openssl req -new -x509 -sha256 -key owner.key -out owner.crt \
     -days 3650 -subj /CN=firmware-owner
 ```
 
+For a DICE firmware build, first send the builder only the authenticated
+public digest printed by these commands. Keep the private key on the
+signing machine. Reissuing a certificate for the same public key preserves
+this digest.
+
+```sh
+set -eo pipefail
+openssl x509 -in owner.crt -noout -pubkey |
+    openssl pkey -pubin -outform DER |
+    openssl dgst -sha512 -r | cut -d' ' -f1
+```
+
+The builder passes that 128-digit hex string to
+`./efw dice firmware --owner-spki-sha512`. The resulting manifest includes
+`inputs/dice-authority.bin`. It contains a 16-byte start marker, a 216-byte
+boot reference, the 64-byte digest and a 16-byte end marker. Signing checks
+this file against the compressed FIT's BL32 payload before using the
+private key. Verification repeats the check on the shipped BL32. An absent
+or different file fails for a bound image. The current launcher rejects
+older images that lack this check. Use the launcher and image from the
+same trusted release. The normal profile 06 bundle has no authority file.
+
 Set `BUNDLE` to the directory containing `inputs/`, `tools/` and `SHA256SUMS`.
 Obtain `MANIFEST_SHA256` from the producer’s authenticated release channel.
 The producer prints it as `SHA256(SHA256SUMS)`. A checksum supplied alongside
@@ -192,7 +214,7 @@ verification does not establish board bootability or authorize flashing.
 
 ## Acceptance
 
-`TMPDIR=... python3 acceptance.py /path/to/bundle` uses a sanitized manifest
+`TMPDIR=... python3 acceptance.py /path/to/bundle` uses a sanitized stock profile 06 manifest
 bundle with exactly the 18 inputs/tools above plus `SHA256SUMS` (no producer
 evidence/extras) and two fresh disposable
 OpenSSL identities and temporary packages, independently verifies both,

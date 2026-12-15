@@ -37,7 +37,7 @@ def selected_dtb(resource):
     return found
 
 
-def generate(base, pin, folder):
+def generate(base, pin, folder, authority):
     sys.path.insert(0, "/signing")
     import owner
     owner.settings(base, pin)
@@ -53,9 +53,14 @@ def generate(base, pin, folder):
     record = struct.pack("<IIIIQ", 1, 1, 0, 0, offset) + root
     record += b"".join(sha256(data).digest() for data in inputs)
     (folder / "expected.bin").write_bytes(record)
-    (folder / "expected.h").write_text("static const unsigned char expected[] = {" +
-                                       ",".join(map(str, record)) + "};\n")
+    ref = record
+    if authority:
+        ref = owner.authority_frame(record, bytes.fromhex(authority))
+        (folder / "dice-authority.bin").write_bytes(ref)
+    (folder / "expected.h").write_text(
+        f"#define EFW_BOUND {int(bool(authority))}\n" +
+        "static const unsigned char reference[] = {" + ",".join(map(str, ref)) + "};\n")
 
 
 if __name__ == "__main__":
-    generate(Path("/base"), sys.argv[1], Path(sys.argv[2]))
+    generate(Path("/base"), sys.argv[1], Path(sys.argv[2]), sys.argv[3])

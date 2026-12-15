@@ -150,7 +150,8 @@ class Workflow(unittest.TestCase):
         dest = self.root / "lab"
         dest.mkdir()
 
-        def repack(base, selected):
+        def repack(base, selected, authority):
+            self.assertIsNone(authority)
             self.assertEqual(selected, pin)
             (base / "inputs/uboot.itb").write_bytes(b"upstream")
             return dest

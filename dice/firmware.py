@@ -29,6 +29,9 @@ def replace(base, pin, work):
     blobs["uboot"] = gzip.compress(uboot, mtime=0)
     raw = (work / "tee-raw.bin").read_bytes()
     owner.require(0 < len(raw) <= 2 << 20, "Unsafe BL32 size")
+    frame = work / "dice-authority.bin"
+    owner.require(owner.embedded_authority(raw) == (frame.read_bytes() if frame.exists() else None),
+                  "Compiled DICE authority mismatch")
     blobs["optee"] = gzip.compress(raw, mtime=0)
     dest = work / "uboot.itb"
     owner.fit(base / "tools/mkimage", work / "fit", owner.FIRM, blobs, dest)

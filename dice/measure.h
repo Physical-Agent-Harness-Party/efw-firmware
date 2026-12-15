@@ -6,6 +6,8 @@
 #define EFW_DICE_UUID { 0x324f78c7, 0x72eb, 0x4bb1, \
 	{ 0x82, 0x27, 0x90, 0x94, 0x52, 0xdb, 0x67, 0x11 } }
 #define EFW_DICE_STATUS 0
+#define EFW_DICE_BOUND_STATUS 1
+#define EFW_AUTH_SIZE 64
 #define EFW_SMC 0xb200ef01U
 #define EFW_DISABLE 0xffffffffU
 #define EFW_PENDING 0

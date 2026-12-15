@@ -170,7 +170,10 @@ def copy_owner(source, dest, pin):
     dest.mkdir()
     require({p.name for p in source.iterdir()} == {"inputs", "tools", "SHA256SUMS"},
             "Unexpected bundle entries")
-    for folder, expected in (("inputs", INPUTS), ("tools", TOOLS)):
+    inputs = INPUTS
+    if os.path.lexists(source / "inputs/dice-authority.bin"):
+        inputs = inputs | {"dice-authority.bin"}
+    for folder, expected in (("inputs", inputs), ("tools", TOOLS)):
         directory = source / folder
         require(not directory.is_symlink() and {p.name for p in directory.iterdir()} == expected,
                 f"Unexpected {folder} entries")
@@ -189,10 +192,15 @@ def copy_owner(source, dest, pin):
 def dice_firmware(args):
     import dice_probe
     source, pin = select_bundle(args)
+    authority = args.owner_spki_sha512
+    if authority is not None:
+        require(re.fullmatch("[0-9a-fA-F]{128}", authority) and int(authority, 16),
+                "Expected nonzero SHA-512 of owner DER SubjectPublicKeyInfo")
+    require(not os.path.lexists(source / "inputs/dice-authority.bin"), "Requires stock profile 06")
     with tempfile.TemporaryDirectory(dir=private("output")) as stage:
         bundle = Path(stage) / "owner"
         copy_owner(source, bundle, pin)
-        dest = dice_probe.build(bundle, pin)
+        dest = dice_probe.build(bundle, pin, authority)
         (bundle / "SHA256SUMS").unlink()
         manifest(bundle)
         bundle.rename(dest / "owner")
@@ -211,6 +219,9 @@ def export_signing(args):
         copy_owner(owner, package / "owner", pin)
         for name in ("efw-sign", "README.md"):
             shutil.copy(ROOT / "signing" / name, package / name)
+        usage = subprocess.check_output(["docker", "run", "--rm", "--pull=never", "--network=none",
+                                         "--tmpfs", "/scratch:mode=1777", "efw-sign:1", "sign", "--help"])
+        require(b"--authority-policy-v1" in usage, "Update the signing image with ./efw setup")
         run("docker", "save", "-o", package / "efw-sign-image.tar", "efw-sign:1")
         manifest(package)
         package.rename(out)
@@ -266,6 +277,7 @@ def main(argv=None):
                        help="use the reviewed read-only OP-TEE 4.11 build and require locked measurements")
     actions.add_parser("status-test", help="compare locked lab boot measurements with the reviewed record")
     firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
+    firmware.add_argument("--owner-spki-sha512", help="bind BL32 to the owner's public key (128 hex digits)")
     firmware.add_argument("--bundle", type=Path)
     firmware.add_argument("--manifest-sha256")
     args = cli.parse_args(argv)
