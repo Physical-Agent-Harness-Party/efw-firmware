@@ -46,3 +46,19 @@ int sign_digest(unsigned role, const uint8_t fingerprint[32],
     op.params[3].tmpref = (TEEC_TempMemoryReference){raw, 64};
     return invoke(EFW_SIGN_DIGEST, role, &op) && op.params[3].tmpref.size == 64;
 }
+
+int get_evidence(unsigned role, const uint8_t fingerprint[32],
+                 uint8_t der[EFW_EVIDENCE_MAX], size_t *size)
+{
+    TEEC_Operation op = {0};
+    *size = 0;
+    op.paramTypes = TEEC_PARAM_TYPES(TEEC_VALUE_INPUT, TEEC_MEMREF_TEMP_INPUT,
+                                     TEEC_MEMREF_TEMP_OUTPUT, TEEC_NONE);
+    op.params[1].tmpref = (TEEC_TempMemoryReference){(void *)fingerprint, 32};
+    op.params[2].tmpref = (TEEC_TempMemoryReference){der, EFW_EVIDENCE_MAX};
+    if (!invoke(EFW_GET_EVIDENCE, role, &op) || !op.params[2].tmpref.size ||
+        op.params[2].tmpref.size > EFW_EVIDENCE_MAX)
+        return 0;
+    *size = op.params[2].tmpref.size;
+    return 1;
+}

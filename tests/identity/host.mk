@@ -27,5 +27,5 @@ evidence: $(test)/host.c $(common)
 	$(CC) $(CFLAGS) -DHOST_TOOL $^ -o $@
 core.so: $(p11)/module.c $(host)
 	$(CC) $(CFLAGS) -I. -Ioptee_client-4.0.0/libckteec/include -shared -pthread -Wl,-z,defs $^ -o $@
-core-certs: $(p11)/certs.c $(host)
+core-certs: $(p11)/certs.c $(test)/dispatch.c $(host)
 	$(CC) $(CFLAGS) $^ -o $@

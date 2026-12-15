@@ -83,7 +83,7 @@ Keep the lab directory for those comparisons.
 The target's `/efw/bin/openssl` uses OpenSSL 3.5.10, the default provider
 and pkcs11-provider 1.3.0 via `/efw/etc/openssl.cnf`. The PKCS#11 module
 uses OP-TEE only. This lab TA always denies identity and signing requests.
-Expect `/efw/bin/efw-dice-denial` to confirm four denials and
+Expect `/efw/bin/efw-dice-denial` to confirm six denials and
 `/efw/bin/efw-dice-status` to report the boot record and owner digest.
 No key or certificate is available for TLS in this build.
 
@@ -107,7 +107,8 @@ of the packaged lengths of U-Boot, boot, recovery and rootfs and the full
 mapped vroot matched the offline image audit. The board booted OP-TEE
 4.11 and returned the expected locked boot record and owner digest twice.
 The early TA returned access denied with trusted application origin and
-zero output for both roles and commands. OpenSSL loaded both providers
+zero output for both roles and both original commands. This installed
+build predates GET_EVIDENCE and checks four denials. OpenSSL loaded both providers
 and the PKCS#11 URI loader. Neither role yielded a certificate or signing
 key. This check exercises the closed authorization path only. The owner
 digest is in the signed BL32 image. No OTP or RPMB provisioning was run.
@@ -395,8 +396,8 @@ its policy. The verifier must check the chain, role and boot identity.
 
 ### Trusted application contract
 
-`pkcs11/identity.h` defines a distinct identity TA UUID and two commands.
-Both take a value input with the role in field A and zero in field B.
+`pkcs11/identity.h` defines a distinct identity TA UUID and three commands.
+All take a value input with the role in field A and zero in field B.
 GET_IDENTITY takes one output buffer containing the 32-byte SHA-256 of the
 leaf DER, the 65-byte uncompressed P-256 public point and a sequence of
 two to eight length-prefixed DER certificates. The chain is leaf first,
@@ -405,10 +406,31 @@ The client checks framing. The relying party validates X.509 trust.
 
 SIGN_DIGEST takes the expected leaf fingerprint and SHA-256 digest as two
 32-byte input buffers and returns a 64-byte big-endian ECDSA r and s pair.
-The offline TA denies both commands. Enabling it requires HUK provenance,
+
+GET_EVIDENCE takes a 32-byte leaf DER SHA-256 input and returns the
+public Open-DICE attestation certificate as DER (at most 2048 bytes).
+The TA derives the requested role's current leaf again and rejects
+stale and cross-role fingerprints. The two roles share a measured issuer.
+Their evidence is identical when the enrolled device and boot inputs match.
+
+After enrollment, use the matching client and TA to export the certificate.
+
+```sh
+efw-dice-certs tls evidence > evidence.der
+openssl x509 -inform DER -in evidence.der -noout -subject -issuer
+```
+
+The command reads the current leaf fingerprint internally. Call
+`get_evidence()` with the fingerprint of a specific leaf when matching
+an existing session. Send the DER alongside the authenticated chain.
+Inspecting its subject and issuer alone does not verify the evidence.
+The verifier must apply the signature, binding and claim checks below
+and establish freshness through the authenticated session or challenge.
+
+The offline TA denies all three commands. Enabling it requires HUK provenance,
 authenticated boot and verified enrollment. The identity core checks the
 expected fingerprint on each signature request.
-Neither command permits exporting private keys, CDIs or issuer handles.
+No command permits exporting private keys, CDIs or issuer handles.
 
 ## Open-DICE identity test
 
@@ -471,9 +493,9 @@ enrollment policy using a trusted clock.
 
 ### Remaining hardware requirements
 
-The deployed measurement image predates the optional authority binding.
-Before enabling the TA, require an owner-bound build and consume the
-locked authority in the trusted authorization path. Authenticate
+The installed runtime image reports the locked owner digest but keeps
+the identity TA closed. Before enabling it, consume the locked authority
+in the trusted authorization path. Authenticate
 the measurement sender and earlier boot stages, establish the HUK source
 and validate hardware isolation. Provide a trusted enrollment root, a
 verified public enrollment certificate, and an evidence delivery path for

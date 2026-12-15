@@ -26,8 +26,8 @@ static void pem(const uint8_t *der, size_t n)
 int main(int argc, char **argv)
 {
     if (argc != 3 || (strcmp(argv[1], "tls") && strcmp(argv[1], "challenge")) ||
-        (strcmp(argv[2], "leaf") && strcmp(argv[2], "intermediates"))) {
-        fputs("Usage: efw-dice-certs tls|challenge leaf|intermediates\n", stderr);
+        (strcmp(argv[2], "leaf") && strcmp(argv[2], "intermediates") && strcmp(argv[2], "evidence"))) {
+        fputs("Usage: efw-dice-certs tls|challenge leaf|intermediates|evidence\n", stderr);
         return 2;
     }
     struct identity id;
@@ -36,6 +36,14 @@ int main(int argc, char **argv)
     if (!get_identity(role, &id, &size) || !valid_chain(&id, size)) {
         fputs("DICE identity unavailable or malformed\n", stderr);
         return 1;
+    }
+    if (!strcmp(argv[2], "evidence")) {
+        uint8_t der[EFW_EVIDENCE_MAX];
+        if (!get_evidence(role, id.fingerprint, der, &size) || !size || size > sizeof(der)) {
+            fputs("DICE evidence unavailable\n", stderr);
+            return 1;
+        }
+        return fwrite(der, 1, size, stdout) != size || fflush(stdout) || ferror(stdout);
     }
     int leaf = !strcmp(argv[2], "leaf");
     size -= offsetof(struct identity, chain);

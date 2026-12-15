@@ -6,7 +6,7 @@
 
 #define EFW_IDENTITY_UUID { 0x2cd310e8, 0x1841, 0x4915, \
     { 0xb9, 0x8c, 0xa8, 0x7e, 0x47, 0x94, 0xa2, 0xdd } }
-enum { EFW_GET_IDENTITY = 1, EFW_SIGN_DIGEST = 2 };
+enum { EFW_GET_IDENTITY = 1, EFW_SIGN_DIGEST = 2, EFW_GET_EVIDENCE = 3 };
 enum { EFW_TLS = 1, EFW_CHALLENGE = 2 };
 /* V1 wire format, no native integers or pointers. Fingerprint is SHA-256
  * of leaf DER. Then SEC1 uncompressed point and a sequence of big-endian
@@ -18,6 +18,9 @@ struct identity {
     uint8_t chain[EFW_CHAIN_MAX];
 };
 int get_identity(unsigned role, struct identity *out, size_t *size);
+#define EFW_EVIDENCE_MAX 2048
+int get_evidence(unsigned role, const uint8_t fingerprint[32],
+                 uint8_t der[EFW_EVIDENCE_MAX], size_t *size);
 int sign_digest(unsigned role, const uint8_t fingerprint[32],
                 const uint8_t digest[32], uint8_t raw[64]);
 

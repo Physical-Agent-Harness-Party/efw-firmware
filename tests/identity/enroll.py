@@ -95,6 +95,7 @@ issuer = x509.load_pem_x509_certificate(chain)
 verify(evidence, issuer, device, record, authority)
 Path("intermediates.pem").write_bytes(chain)
 for role in ("challenge", "tls"):
+    assert get(role, "evidence") == evidence
     leaf = get(role, "leaf")
     assert leaf == get(role, "leaf")
     Path("leaf.pem").write_bytes(leaf)

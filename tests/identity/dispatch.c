@@ -1,0 +1,44 @@
+/* Exercise the real command dispatcher with only the offline enrollment. */
+#include <assert.h>
+#define identity_random unused_tee_random
+#include "entry.c"
+#undef identity_random
+
+int get_evidence(unsigned role, const uint8_t fingerprint[32],
+                 uint8_t der[EFW_EVIDENCE_MAX], size_t *size)
+{
+    TEE_Param p[4] = {0};
+    uint8_t fp[32];
+    uint32_t types = TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_INPUT, TEE_PARAM_TYPE_MEMREF_INPUT,
+                                    TEE_PARAM_TYPE_MEMREF_OUTPUT, TEE_PARAM_TYPE_NONE);
+    p[0].value.a = role;
+    p[1].memref.buffer = fp;
+    p[2].memref.buffer = der;
+    memset(der, 0xa5, EFW_EVIDENCE_MAX);
+    memcpy(fp, fingerprint, sizeof(fp));
+    p[1].memref.size = 31;
+    p[2].memref.size = EFW_EVIDENCE_MAX;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_BAD_PARAMETERS);
+    assert(!p[2].memref.size);
+    p[1].memref.size = sizeof(fp);
+    fp[0] ^= 1;
+    p[2].memref.size = EFW_EVIDENCE_MAX;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_ACCESS_DENIED);
+    assert(!p[2].memref.size);
+    fp[0] ^= 1;
+    p[0].value.a = role == EFW_TLS ? EFW_CHALLENGE : EFW_TLS;
+    p[2].memref.size = EFW_EVIDENCE_MAX;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_ACCESS_DENIED);
+    assert(!p[2].memref.size);
+    p[0].value.a = role;
+    p[2].memref.size = 1;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_SHORT_BUFFER);
+    size_t required = p[2].memref.size;
+    assert(required > 1 && required <= EFW_EVIDENCE_MAX);
+    for (size_t i = 0; i < EFW_EVIDENCE_MAX; i++)
+        assert(der[i] == 0xa5);
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_SUCCESS);
+    assert(p[2].memref.size == required);
+    *size = required;
+    return 1;
+}

@@ -23,7 +23,7 @@ struct inputs {
 struct result {
     struct identity id;
     size_t size;
-    uint8_t evidence[CERT_MAX];
+    uint8_t evidence[EFW_EVIDENCE_MAX];
     size_t evidence_len;
     uint8_t signature[64];
 };

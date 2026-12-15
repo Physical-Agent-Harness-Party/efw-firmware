@@ -91,3 +91,14 @@ int sign_digest(unsigned role, const uint8_t fingerprint[32],
     OSSL_LIB_CTX_free(ctx);
     return ok;
 }
+
+/* The generic PKCS#11 fixture has no DICE attestation. */
+int get_evidence(unsigned role, const uint8_t fingerprint[32],
+                 uint8_t der[EFW_EVIDENCE_MAX], size_t *size)
+{
+    (void)role;
+    (void)fingerprint;
+    (void)der;
+    *size = 0;
+    return 0;
+}

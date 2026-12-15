@@ -4,7 +4,7 @@
 #include <tee_client_api.h>
 #include "pkcs11/identity.h"
 
-/* Confirm the embedded TA itself denies both operations, as opposed to a
+/* Confirm the embedded TA itself denies all operations, as opposed to a
  * missing TA or driver. A failing command cannot supply a usable identity. */
 int main(void)
 {
@@ -21,7 +21,7 @@ int main(void)
         goto fail;
     }
     for (unsigned role = EFW_TLS; role <= EFW_CHALLENGE; ++role) {
-        for (unsigned cmd = EFW_GET_IDENTITY; cmd <= EFW_SIGN_DIGEST; ++cmd) {
+        for (unsigned cmd = EFW_GET_IDENTITY; cmd <= EFW_GET_EVIDENCE; ++cmd) {
             uint8_t fp[32] = {0}, digest[32] = {0}, buf[sizeof(struct identity)] = {0};
             TEEC_Operation op = {0};
             int sign = cmd == EFW_SIGN_DIGEST;
@@ -35,8 +35,14 @@ int main(void)
                 op.params[1].tmpref = (TEEC_TempMemoryReference){fp, sizeof(fp)};
                 op.params[2].tmpref = (TEEC_TempMemoryReference){digest, sizeof(digest)};
             }
-            TEEC_TempMemoryReference *dest = &op.params[sign ? 3 : 1].tmpref;
-            *dest = (TEEC_TempMemoryReference){buf, sign ? 64 : sizeof(buf)};
+            int evidence = cmd == EFW_GET_EVIDENCE;
+            if (evidence) {
+                op.paramTypes = TEEC_PARAM_TYPES(TEEC_VALUE_INPUT, TEEC_MEMREF_TEMP_INPUT,
+                                                 TEEC_MEMREF_TEMP_OUTPUT, TEEC_NONE);
+                op.params[1].tmpref = (TEEC_TempMemoryReference){fp, sizeof(fp)};
+            }
+            TEEC_TempMemoryReference *dest = &op.params[sign ? 3 : evidence ? 2 : 1].tmpref;
+            *dest = (TEEC_TempMemoryReference){buf, sign ? 64 : evidence ? EFW_EVIDENCE_MAX : sizeof(buf)};
             origin = 0;
             rc = TEEC_InvokeCommand(&session, cmd, &op, &origin);
             if (rc != TEEC_ERROR_ACCESS_DENIED || origin != TEEC_ORIGIN_TRUSTED_APP ||
@@ -49,7 +55,7 @@ int main(void)
     }
     TEEC_CloseSession(&session);
     TEEC_FinalizeContext(&ctx);
-    puts("PASS identity TA denied both operations for both roles");
+    puts("PASS identity TA denied all three operations for both roles");
     return 0;
 fail:
     fprintf(stderr, "Unexpected identity TA response rc=%08x origin=%u\n", rc, origin);

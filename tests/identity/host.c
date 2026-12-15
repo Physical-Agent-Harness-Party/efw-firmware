@@ -19,16 +19,22 @@ static size_t read_file(const char *name, void *buf, size_t max)
     return ok ? n : 0;
 }
 
+int authorize_identity(struct inputs *in)
+{
+    static _Thread_local uint8_t device[CERT_MAX], root[CERT_MAX];
+    in->root = root;
+    in->device = device;
+    in->root_len = read_file("root.der", root, sizeof(root));
+    in->device_len = read_file("device.der", device, sizeof(device));
+    return read_file("uds", in->uds, 32) == 32 &&
+           read_file("record", in->record, EFW_RECORD) == EFW_RECORD &&
+           read_file("authority", in->authority, 64) == 64;
+}
+
 static int execute(unsigned role, struct result *out, const uint8_t *fp, const uint8_t *digest)
 {
-    uint8_t device[CERT_MAX], root[CERT_MAX];
-    struct inputs in = {.root = root, .device = device};
-    in.root_len = read_file("root.der", root, sizeof(root));
-    in.device_len = read_file("device.der", device, sizeof(device));
-    int rc = read_file("uds", in.uds, 32) == 32 &&
-             read_file("record", in.record, EFW_RECORD) == EFW_RECORD &&
-             read_file("authority", in.authority, 64) == 64 &&
-             identity_run(&in, role, out, fp, digest);
+    struct inputs in = {0};
+    int rc = authorize_identity(&in) && identity_run(&in, role, out, fp, digest);
     DiceClearMemory(NULL, sizeof(in), &in);
     return rc;
 }
