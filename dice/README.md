@@ -76,27 +76,39 @@ link map and strong HUK symbols, and exports disassembly of the writer.
 These checks cover the standalone probe BL32 only. SPL, U-Boot, BL31, recovery and
 other firmware still require separate review before board integration.
 
-## Board status
+## First upstream boot on 2026-12-15
 
-`./efw dice probe-test` checks the current vendor target read-only and
-stops before upload. This is an offline BL32 artifact, **not a flashable
-replacement**. The recorded UART log reports a 16 MiB gap between
-Linux RAM banks at 0x08400000–0x09400000 and a 2/12/2 MiB core, TA and
-shared memory split. The lab build uses the FIT load address 0x08400000,
-14 MiB of secure RAM and 2 MiB of shared memory starting at 0x09200000.
-The build checks the ELF entry, load segments including zero-fill, and
-the raw image size against the gzip staging address 0x08600000. These are
-candidate addresses. Confirm BL31 entry conventions, actual DDR protection,
-Linux reservations, shared memory placement and signed FIT before boot.
-Verify the OTP field mapping against the board revision before provisioning. The vendor security settings must remain unchanged.
+Board `49bb4dccb88f6d4d` booted the signed read-only OTP lab image from
+commit `703e73d`. These SHA-256 digests identify that build.
 
-The 2026-12-15 inventory of serial 49bb4dccb88f6d4d showed ATK-DLRK3588,
-Linux 6.1.141, read-only SquashFS vroot, OP-TEE 3.13 (1e844e4c),
-/dev/tee0 and /dev/teepriv0, executable tmpfs at /tmp, and no existing
-tee-supplicant. Profile 06 has security level 0. The prior UART log
-reports BL32 v1.20. The local vendor BL32 SHA-256 is
+| Artifact | SHA-256 |
+| --- | --- |
+| Owner manifest | `ba47d6295eb792c90f975f88cbbd88b570af4007e44e0514cea4266f05ebb420` |
+| Signed update.img | `029798a8b48d3a2a32095c7e812c4fa7f813a7660f73db2cc80df9a81418d7d0` |
+| Uncompressed BL32 | `550c77e18a6fb5b2623a2b9737a27d13144ce3b0b0488877eb4db92ef3ae9794` |
+
+The updater reported `verified: false`. Independent SHA-256 readback of
+the packaged lengths of U-Boot, boot, recovery and rootfs matched the
+unpacked signed image. The mapped vroot digest also matched the known-good
+profile 06 root. UART showed upstream OP-TEE 4.9, API v2 and cached shared
+memory acceptance. Linux 6.1.141 initialized the driver and exposed both
+`/dev/tee0` and `/dev/teepriv0`. The RAM banks exclude 0x08400000–0x09400000,
+consistent with 14 MiB secure RAM and 2 MiB shared memory. A UART restart
+of the USB gadget service restored ADB after a busy-controller error.
+
+U-Boot still asks for a vendor verified-boot flag TA. It was absent
+(`0xffff0008`), so `fit_board_verify_required_sigs()` returned 1 and
+required signature support. The selected FIT RSA check passed. OP-TEE
+printed a development configuration warning. This boot does not establish
+production security, DDR isolation, or HUK availability. Verify the OTP
+field mapping before programming. The standalone `probe-test` still
+targets the old vendor inventory and cannot run against this image.
+
+Local logs are `logs/dice-boot-uart.log`, `logs/dice-uf.log` and
+`logs/dice-readback.log`. The previous vendor BL32 v1.20 digest was
 `76eeb0b48d3dbbbbac7988355de4d07a6d0bc71fbbe880333fffba9afb7b7e6b`.
-A version string alone cannot authenticate the running image.
+The [known-good profile 06 image](../docs/local-development.md#profile-06-board-test-on-2026-12-14)
+remains available for recovery.
 
 ## Protocol and acceptance
 
