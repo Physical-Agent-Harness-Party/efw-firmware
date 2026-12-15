@@ -164,6 +164,27 @@ reject("uds", bytes(32))
 reject("uds", os.urandom(32))
 device_bytes = Path("device.der").read_bytes()
 reject("device.der", modified(device_bytes, len(device_bytes) - 1))
+for invalid in (b"", device_bytes[:-1], device_bytes + b"x", bytes(2049)):
+    reject("device.der", invalid)
+public = Path("device.der")
+public.rename("saved.der")
+for kind in ("missing", "symlink", "fifo", "directory"):
+    if kind == "symlink":
+        public.symlink_to("saved.der")
+    if kind == "fifo":
+        os.mkfifo(public)
+    if kind == "directory":
+        public.mkdir()
+    denied = subprocess.run(["./core-certs", "tls", "leaf"], capture_output=True, timeout=5)
+    assert denied.returncode == 1 and not denied.stdout
+    csr = subprocess.check_output(["./core-certs", "device", "csr"], timeout=5)
+    assert spki(x509.load_der_x509_csr(csr)) == spki(device)
+    if kind == "directory":
+        public.rmdir()
+    elif kind != "missing":
+        public.unlink()
+Path("saved.der").rename(public)
+print("PASS DeviceID certificate reader rejects malformed files and CSR stays independent", flush=True)
 reject("root.der", Path("other.der").read_bytes())
 saved_uds = Path("uds").read_bytes()
 saved_device = Path("device.der").read_bytes()

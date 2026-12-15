@@ -9,8 +9,36 @@ TEE_Result fixture_status(TEE_Param *p)
     return TEE_SUCCESS;
 }
 
+static void test_sessions(void)
+{
+    TEE_Param p[4] = {0};
+    uint8_t buf[EFW_DEVICE_MAX];
+    void *first = NULL, *second = NULL;
+    assert(TA_OpenSessionEntryPoint(5, p, &first) == TEE_ERROR_BAD_PARAMETERS);
+    p[0].memref.buffer = buf;
+    assert(TA_OpenSessionEntryPoint(5, p, &first) == TEE_ERROR_BAD_PARAMETERS);
+    p[0].memref.size = sizeof(buf) + 1;
+    assert(TA_OpenSessionEntryPoint(5, p, &first) == TEE_ERROR_BAD_PARAMETERS);
+    p[0].memref.size = sizeof(buf);
+    assert(TA_OpenSessionEntryPoint(0x55, p, &first) == TEE_ERROR_BAD_PARAMETERS);
+    memset(buf, 1, sizeof(buf));
+    assert(TA_OpenSessionEntryPoint(5, p, &first) == TEE_SUCCESS);
+    memset(buf, 2, sizeof(buf));
+    assert(TA_OpenSessionEntryPoint(5, p, &second) == TEE_SUCCESS);
+    memset(buf, 0, sizeof(buf));
+    const struct enrollment *a = first, *b = second;
+    assert(a != b && a->size == sizeof(buf) && b->size == sizeof(buf));
+    for (size_t i = 0; i < sizeof(buf); ++i)
+        assert(a->der[i] == 1 && b->der[i] == 2);
+    TA_CloseSessionEntryPoint(first);
+    assert(b->der[0] == 2);
+    TA_CloseSessionEntryPoint(second);
+    puts("PASS bounded per-session DeviceID snapshots and invalid open parameters");
+}
+
 int main(void)
 {
+    test_sessions();
     struct inputs in = {0};
     assert(read_locked_boot(&in) && in.authority[0] == 1);
     uint8_t der[EFW_CSR_MAX];

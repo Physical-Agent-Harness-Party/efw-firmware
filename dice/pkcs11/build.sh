@@ -36,6 +36,9 @@ if [[ ${1:-} == target ]]; then
     cp efw-dice.so efw-dice-certs target.map certs.map "$2/"
     exit
 fi
+cc "${opts[@]}" -D_GNU_SOURCE -I"$client/libteec/include" "$test/session.c" -o session
+./session
+echo 'PASS TEEC client passes DeviceID at session open and skips it for CSR'
 cc "${opts[@]}" "${module[@]}" "${tee[@]}" -o absent.so
 host=(-I/opt/ssl/include -L/opt/ssl/lib "$test/fixture.c" -lcrypto)
 cc "${opts[@]}" "${module[@]}" "${host[@]}" -o fixture.so

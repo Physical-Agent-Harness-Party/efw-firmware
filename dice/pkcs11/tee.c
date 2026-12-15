@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include <tee_client_api.h>
-#include "identity.h"
+#include "device.h"
 
 static int invoke(unsigned command, unsigned role, TEEC_Operation *op)
 {
@@ -8,7 +8,17 @@ static int invoke(unsigned command, unsigned role, TEEC_Operation *op)
     TEEC_Session session;
     TEEC_UUID uuid = EFW_IDENTITY_UUID;
     uint32_t origin = 0;
+    TEEC_Operation open_op = {0};
+    uint8_t der[EFW_DEVICE_MAX];
+    size_t size = 0;
     if (command != EFW_GET_DEVICE_CSR) {
+        if (!read_device_cert("/userdata/efw/device.der", der, &size))
+            return 0;
+        if (size) {
+            open_op.paramTypes = TEEC_PARAM_TYPES(TEEC_MEMREF_TEMP_INPUT, TEEC_NONE,
+                                                  TEEC_NONE, TEEC_NONE);
+            open_op.params[0].tmpref = (TEEC_TempMemoryReference){der, size};
+        }
         if (role != EFW_TLS && role != EFW_CHALLENGE)
             return 0;
         op->params[0].value.a = role;
@@ -16,7 +26,7 @@ static int invoke(unsigned command, unsigned role, TEEC_Operation *op)
     if (TEEC_InitializeContext(NULL, &ctx) != TEEC_SUCCESS)
         return 0;
     TEEC_Result rc = TEEC_OpenSession(&ctx, &session, &uuid, TEEC_LOGIN_PUBLIC,
-                                      NULL, NULL, &origin);
+                                      NULL, size ? &open_op : NULL, &origin);
     if (rc == TEEC_SUCCESS) {
         rc = TEEC_InvokeCommand(&session, command, op, &origin);
         TEEC_CloseSession(&session);

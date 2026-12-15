@@ -11,13 +11,35 @@ int identity_random(void *ctx, unsigned char *buf, size_t len)
 
 TEE_Result TA_CreateEntryPoint(void) { return TEE_SUCCESS; }
 void TA_DestroyEntryPoint(void) {}
-void TA_CloseSessionEntryPoint(void *session) { (void)session; }
+
+struct enrollment {
+    size_t size;
+    uint8_t der[];
+};
+
+void TA_CloseSessionEntryPoint(void *session)
+{
+    if (session)
+        TEE_Free(session);
+}
 
 TEE_Result TA_OpenSessionEntryPoint(uint32_t types, TEE_Param p[4], void **session)
 {
-    (void)p;
-    (void)session;
-    return types == 0 ? TEE_SUCCESS : TEE_ERROR_BAD_PARAMETERS;
+    *session = NULL;
+    if (!types)
+        return TEE_SUCCESS;
+    if (types != TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_NONE,
+                                 TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE) ||
+        !p[0].memref.buffer || !p[0].memref.size || p[0].memref.size > EFW_DEVICE_MAX)
+        return TEE_ERROR_BAD_PARAMETERS;
+    size_t size = p[0].memref.size;
+    struct enrollment *cert = TEE_Malloc(sizeof(*cert) + size, 0);
+    if (!cert)
+        return TEE_ERROR_OUT_OF_MEMORY;
+    cert->size = size;
+    memcpy(cert->der, p[0].memref.buffer, size);
+    *session = cert;
+    return TEE_SUCCESS;
 }
 
 /* Enrollment has no input parameters. Only the TA chooses the subject,
@@ -51,7 +73,7 @@ done:
 TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t types,
                                       TEE_Param p[4])
 {
-    (void)session;
+    const struct enrollment *cert = session;
     if (cmd == EFW_GET_DEVICE_CSR)
         return enrollment_request(types, p);
     if (cmd != EFW_GET_IDENTITY && cmd != EFW_SIGN_DIGEST && cmd != EFW_GET_EVIDENCE)
@@ -87,6 +109,10 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
     struct result *out = NULL;
     if (!read_locked_boot(&in) || !authorize_identity(&in))
         goto done;
+    if (!cert)
+        goto done;
+    in.device = cert->der;
+    in.device_len = cert->size;
     out = TEE_Malloc(sizeof(*out), 0);
     if (!out) {
         rc = TEE_ERROR_OUT_OF_MEMORY;

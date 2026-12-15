@@ -415,6 +415,16 @@ The CSR proves possession of the DeviceID key. The enrollment authority
 must independently establish which device and boot environment it trusts
 before issuing a CA certificate. The lab firmware denies this command.
 
+For leaf operations the OP-TEE client reads the public DeviceID
+certificate from `/userdata/efw/device.der`. This must be one regular,
+nonempty DER file up to 2048 bytes. The reader rejects a symlink at the
+file name. The client passes the certificate as the only input memory
+reference to OpenSession. The TA copies it into private session memory
+and frees the copy on close. Each operation requires a valid certificate
+for the derived DeviceID under the TA's trusted enrollment root. Linux
+cannot supply that root through this interface. A missing certificate
+leaves leaf operations unavailable. CSR generation skips the file entirely.
+
 The other three commands take a value input with the role in field A and
 zero in field B.
 
@@ -527,7 +537,7 @@ enrollment policy using a trusted clock.
 
 The installed runtime image reports the locked owner digest but keeps
 the identity TA closed. It predates the direct TA measurement client and
-the evidence and CSR commands. The direct client checks the locked record but
+the evidence and CSR commands and the per-session DeviceID certificate. The direct client checks the locked record but
 cannot authenticate its original sender. Before enabling the TA,
 authenticate the measurement sender and earlier boot stages, establish the HUK source
 and validate hardware isolation. Provide a trusted enrollment root, a

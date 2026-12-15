@@ -1,8 +1,28 @@
 /* Exercise the real command dispatcher with only the offline enrollment. */
+#define _GNU_SOURCE
 #include <assert.h>
+#include "device.h"
 #define identity_random unused_tee_random
 #include "entry.c"
 #undef identity_random
+
+static TEE_Result invoke_with_cert(uint32_t cmd, uint32_t types, TEE_Param p[4])
+{
+    uint8_t buf[EFW_DEVICE_MAX];
+    size_t size = 0;
+    if (!read_device_cert("device.der", buf, &size))
+        return TEE_ERROR_ACCESS_DENIED;
+    TEE_Param open[4] = {0};
+    open[0].memref.buffer = buf;
+    open[0].memref.size = size;
+    void *session = NULL;
+    TEE_Result rc = TA_OpenSessionEntryPoint(size ? 5 : 0, open, &session);
+    assert(rc == TEE_SUCCESS);
+    memset(buf, 0, sizeof(buf)); /* Shared input can change after OpenSession. */
+    rc = TA_InvokeCommandEntryPoint(session, cmd, types, p);
+    TA_CloseSessionEntryPoint(session);
+    return rc;
+}
 
 int get_identity(unsigned role, struct identity *out, size_t *size)
 {
@@ -10,7 +30,7 @@ int get_identity(unsigned role, struct identity *out, size_t *size)
     p[0].value.a = role;
     p[1].memref.buffer = out;
     p[1].memref.size = sizeof(*out);
-    TEE_Result rc = TA_InvokeCommandEntryPoint(NULL, EFW_GET_IDENTITY, 0x61, p);
+    TEE_Result rc = invoke_with_cert(EFW_GET_IDENTITY, 0x61, p);
     *size = p[1].memref.size;
     return rc == TEE_SUCCESS && *size <= sizeof(*out);
 }
@@ -25,7 +45,7 @@ int sign_digest(unsigned role, const uint8_t fingerprint[32],
     p[1].memref.size = p[2].memref.size = 32;
     p[3].memref.buffer = raw;
     p[3].memref.size = 64;
-    return TA_InvokeCommandEntryPoint(NULL, EFW_SIGN_DIGEST, 0x6551, p) == TEE_SUCCESS &&
+    return invoke_with_cert(EFW_SIGN_DIGEST, 0x6551, p) == TEE_SUCCESS &&
            p[3].memref.size == 64;
 }
 
@@ -43,26 +63,26 @@ int get_evidence(unsigned role, const uint8_t fingerprint[32],
     memcpy(fp, fingerprint, sizeof(fp));
     p[1].memref.size = 31;
     p[2].memref.size = EFW_EVIDENCE_MAX;
-    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_BAD_PARAMETERS);
+    assert(invoke_with_cert(EFW_GET_EVIDENCE, types, p) == TEE_ERROR_BAD_PARAMETERS);
     assert(!p[2].memref.size);
     p[1].memref.size = sizeof(fp);
     fp[0] ^= 1;
     p[2].memref.size = EFW_EVIDENCE_MAX;
-    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_ACCESS_DENIED);
+    assert(invoke_with_cert(EFW_GET_EVIDENCE, types, p) == TEE_ERROR_ACCESS_DENIED);
     assert(!p[2].memref.size);
     fp[0] ^= 1;
     p[0].value.a = role == EFW_TLS ? EFW_CHALLENGE : EFW_TLS;
     p[2].memref.size = EFW_EVIDENCE_MAX;
-    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_ACCESS_DENIED);
+    assert(invoke_with_cert(EFW_GET_EVIDENCE, types, p) == TEE_ERROR_ACCESS_DENIED);
     assert(!p[2].memref.size);
     p[0].value.a = role;
     p[2].memref.size = 1;
-    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_ERROR_SHORT_BUFFER);
+    assert(invoke_with_cert(EFW_GET_EVIDENCE, types, p) == TEE_ERROR_SHORT_BUFFER);
     size_t required = p[2].memref.size;
     assert(required > 1 && required <= EFW_EVIDENCE_MAX);
     for (size_t i = 0; i < EFW_EVIDENCE_MAX; i++)
         assert(der[i] == 0xa5);
-    assert(TA_InvokeCommandEntryPoint(NULL, EFW_GET_EVIDENCE, types, p) == TEE_SUCCESS);
+    assert(invoke_with_cert(EFW_GET_EVIDENCE, types, p) == TEE_SUCCESS);
     assert(p[2].memref.size == required);
     *size = required;
     return 1;

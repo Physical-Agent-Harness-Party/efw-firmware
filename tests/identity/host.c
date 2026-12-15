@@ -27,11 +27,9 @@ int authorize_enrollment(struct inputs *in)
 
 int authorize_identity(struct inputs *in)
 {
-    static _Thread_local uint8_t device[CERT_MAX], root[CERT_MAX];
+    static _Thread_local uint8_t root[CERT_MAX];
     in->root = root;
-    in->device = device;
     in->root_len = read_file("root.der", root, sizeof(root));
-    in->device_len = read_file("device.der", device, sizeof(device));
     return read_file("uds", in->uds, 32) == 32;
 }
 
@@ -63,6 +61,9 @@ TEE_Result fixture_status(TEE_Param *p)
 static int execute(unsigned role, struct result *out, const uint8_t *fp, const uint8_t *digest)
 {
     struct inputs in = {0};
+    uint8_t device[CERT_MAX];
+    in.device = device;
+    in.device_len = read_file("device.der", device, sizeof(device));
     int rc = read_locked_boot(&in) && authorize_identity(&in) &&
              identity_run(&in, role, out, fp, digest);
     DiceClearMemory(NULL, sizeof(in), &in);

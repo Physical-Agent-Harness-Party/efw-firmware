@@ -17,6 +17,7 @@ struct identity {
     uint8_t point[65];
     uint8_t chain[EFW_CHAIN_MAX];
 };
+#define EFW_DEVICE_MAX 2048
 #define EFW_CSR_MAX 2048
 int get_device_csr(uint8_t der[EFW_CSR_MAX], size_t *size);
 int get_identity(unsigned role, struct identity *out, size_t *size);

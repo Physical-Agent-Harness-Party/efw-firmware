@@ -3,7 +3,7 @@ sm := host
 include $(mbed)/sub.mk
 sources := $(SRCS_CRYPTO) $(SRCS_X509)
 objects := $(sources:.c=.o)
-CFLAGS := -std=c11 -O2 -fPIC -fvisibility=hidden -I$(mbed)/include -I$(mbed)/mbedtls/include -DMBEDTLS_CONFIG_FILE='"host_config.h"' -Iidentity -I/src/tests/identity
+CFLAGS := -std=c11 -O2 -fPIC -fvisibility=hidden -I$(mbed)/include -I$(mbed)/mbedtls/include -DMBEDTLS_CONFIG_FILE='"host_config.h"' -Iidentity -I/src/tests/identity -I/src/dice/pkcs11
 identity/%.o: CFLAGS += -DMBEDTLS_ALLOW_PRIVATE_ACCESS
 all: mbed.a upstream.a identity/core.o
 %.o: $(mbed)/mbedtls/library/%.c
