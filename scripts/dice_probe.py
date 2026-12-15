@@ -38,7 +38,7 @@ def fetch(cache, name, url, expected):
             download.rename(cache / name)
 
 
-def build():
+def build(base=None, pin=None):
     src = ROOT / "dice"
     cache = ROOT / "cache"
     check(cache.is_dir() and not cache.is_symlink(), "Run ./efw setup first")
@@ -54,16 +54,25 @@ def build():
     output = ROOT / "output"
     check(output.is_dir() and not output.is_symlink(), "Invalid output directory")
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as work:
-        subprocess.run(["docker", "run", "--rm", "--network", "none",
-                        "--user", f"{os.getuid()}:{os.getgid()}",
-                        "-v", f"{ROOT}/sdk:/work/sdk:ro", "-v", f"{cache}:/work/cache:ro",
-                        "-v", f"{src}:/probe:ro", "-v", f"{work}:/work/tmp",
-                        "-e", "TMPDIR=/work/tmp", IMAGE, "/probe/build.sh", "/work/tmp/out"], check=True)
+        runtime = ["docker", "run", "--rm", "--network", "none",
+                   "--user", f"{os.getuid()}:{os.getgid()}",
+                   "-v", f"{src}:/probe:ro", "-v", f"{work}:/work/tmp",
+                   "-e", "TMPDIR=/work/tmp"]
+        subprocess.run(runtime + ["-v", f"{ROOT}/sdk:/work/sdk:ro",
+                                  "-v", f"{cache}:/work/cache:ro",
+                                  IMAGE, "/probe/build.sh", "/work/tmp/out"], check=True)
+        if base is not None:
+            subprocess.run(runtime + ["-v", f"{base}:/base:ro",
+                                      "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
+                                      IMAGE, "python3", "-I", "/probe/firmware.py", pin], check=True)
         dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
         for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy.asm"):
             path = dest / name
             path.parent.mkdir(exist_ok=True)
             shutil.copy(Path(work) / "out" / name, path)
+        if base is not None:
+            shutil.copyfile(Path(work) / "out/uboot.itb", base / "inputs/uboot.itb")
+            return dest
         print("Lab BL32 only. First use may permanently provision a blank HUK. Do not flash.")
         pointer = dest / "latest"
         pointer.write_text(dest.name)

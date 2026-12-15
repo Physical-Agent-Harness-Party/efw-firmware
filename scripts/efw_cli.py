@@ -138,6 +138,7 @@ def select_bundle(args):
     if args.bundle is not None:
         require(args.manifest_sha256, "An explicit --bundle requires --manifest-sha256")
         owner, pin = args.bundle.resolve(strict=True), args.manifest_sha256
+        require(not owner.is_relative_to(ROOT / "docs/references"), "Reference bundles are forbidden")
     else:
         state = private("dist") / LATEST
         require(state.is_file() and not state.is_symlink(),
@@ -183,6 +184,20 @@ def copy_owner(source, dest, pin):
             target.chmod(0o755 if folder == "tools" else 0o644)
     manifest(dest)
     require(digest(dest / "SHA256SUMS") == pin, "Exported files differ from trusted manifest")
+
+
+def dice_firmware(args):
+    import dice_probe
+    source, pin = select_bundle(args)
+    with tempfile.TemporaryDirectory(dir=private("output")) as stage:
+        bundle = Path(stage) / "owner"
+        copy_owner(source, bundle, pin)
+        dest = dice_probe.build(bundle, pin)
+        (bundle / "SHA256SUMS").unlink()
+        manifest(bundle)
+        bundle.rename(dest / "owner")
+    print("Offline lab bundle only. First boot may permanently provision HUK. Do not flash.")
+    print(f"Lab bundle: {dest / 'owner'}\nLab manifest SHA256: {digest(dest / 'owner/SHA256SUMS')}")
 
 
 def export_signing(args):
@@ -241,11 +256,18 @@ def main(argv=None):
     delta.add_argument("--include", action="append", default=[])
     delta.add_argument("--write", action="store_true")
     dice = commands.add_parser("dice", help="lab-only upstream OP-TEE evaluation")
-    dice.add_argument("action", choices=("probe-build", "probe-test"))
+    actions = dice.add_subparsers(dest="action", required=True)
+    actions.add_parser("probe-build")
+    actions.add_parser("probe-test")
+    firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
+    firmware.add_argument("--bundle", type=Path)
+    firmware.add_argument("--manifest-sha256")
     args = cli.parse_args(argv)
     if args.command == "dice":
         import dice_probe
         require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR")
+        if args.action == "firmware":
+            return dice_firmware(args)
         return dice_probe.build() if args.action == "probe-build" else dice_probe.run_test()
     if args.command in ("setup", "build", "sign"):
         require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR to an existing directory")

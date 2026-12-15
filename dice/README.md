@@ -12,6 +12,27 @@ The ignored `output/dice-probe-*/` contains `tee-raw.bin`, `conf.mk`,
 automatically included in profile 06 or the signing handoff. Building does
 not invoke any device command.
 
+## Offline firmware integration
+
+After a normal `./efw build`, run `./efw dice firmware`. To use a specific
+trusted profile 06 build, pass `--bundle PATH --manifest-sha256 SHA256`.
+The command copies the authenticated signing inputs, builds a fresh BL32
+and matching TA, replaces the stock v1.20 OP-TEE payload and checks the
+repacked FIT. It prints a separate lab owner directory and manifest pin.
+The default signing selection and latest standalone probe stay unchanged.
+
+For offline testing only, use those two printed values with the usual
+[owner signing workflow](../signing/README.md).
+
+```sh
+./efw sign --bundle "$LAB" --manifest-sha256 "$PIN" --key owner.key --cert owner.crt --out "$OUT"
+./efw verify --bundle "$LAB" --manifest-sha256 "$PIN" --cert owner.crt --image "$OUT/update.img"
+```
+
+Do not flash this image. It retains the existing U-Boot, recovery and
+Linux payloads. The matching probe and TA stay beside the lab bundle.
+This exercises packaging and signatures only. No DICE identity is issued.
+
 ## Irreversible first-use behavior
 
 Running this BL32 can permanently provision an empty HUK field, including

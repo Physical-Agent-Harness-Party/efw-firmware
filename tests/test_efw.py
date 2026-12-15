@@ -125,3 +125,44 @@ class Workflow(unittest.TestCase):
             self.assertNotIn("--write", run.call_args.args)
             cli.main(["export", "--include", "u-boot/added.h", "--write"])
             self.assertEqual(run.call_args.args[-3:], ("--include", "u-boot/added.h", "--write"))
+
+    def test_dice_forbids_reference_bundle_even_via_alias(self):
+        forbidden = self.root / "docs/references/clone"
+        forbidden.mkdir(parents=True)
+        alias = self.root / "alias"
+        alias.symlink_to(forbidden)
+        for path in (alias, forbidden):
+            with self.assertRaisesRegex(ValueError, "Reference bundles"):
+                cli.main(["dice", "firmware", "--bundle", str(path),
+                          "--manifest-sha256", "a" * 64])
+
+    def test_dice_repack_is_isolated(self):
+        source = self.root / "original"
+        for group, members in (("inputs", cli.INPUTS), ("tools", cli.TOOLS)):
+            (source / group).mkdir(parents=True)
+            for name in members:
+                path = source / group / name
+                path.write_bytes(b"original")
+                path.chmod(0o755)
+        cli.manifest(source)
+        pin = cli.digest(source / "SHA256SUMS")
+        args = ["dice", "firmware", "--bundle", str(source), "--manifest-sha256", pin]
+        dest = self.root / "lab"
+        dest.mkdir()
+
+        def repack(base, selected):
+            self.assertEqual(selected, pin)
+            (base / "inputs/uboot.itb").write_bytes(b"upstream")
+            return dest
+
+        with patch("dice_probe.build", side_effect=repack):
+            cli.main(args)
+        self.assertEqual((source / "inputs/uboot.itb").read_bytes(), b"original")
+        self.assertEqual((dest / "owner/inputs/uboot.itb").read_bytes(), b"upstream")
+        self.assertFalse((self.root / "dist" / cli.LATEST).exists())
+        self.assertNotEqual(cli.digest(dest / "owner/SHA256SUMS"), pin)
+        (source / "inputs/boot.img").write_bytes(b"changed")
+        with patch("dice_probe.build") as build:
+            with self.assertRaisesRegex(ValueError, "differ"):
+                cli.main(args)
+            build.assert_not_called()
