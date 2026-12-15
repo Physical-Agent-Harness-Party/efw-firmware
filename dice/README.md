@@ -12,6 +12,51 @@ The ignored `output/dice-probe-*/` contains `tee-raw.bin`, `conf.mk`,
 automatically included in profile 06 or the signing handoff. Building does
 not invoke any device command.
 
+## Physical DICE test on 2026-12-15
+
+Board `49bb4dccb88f6d4d` passed hardware challenge signing and TLS 1.3
+client authentication on two boots. The installed lab image uses
+`--lab-identity`, OP-TEE 4.11, OpenSSL 3.5.10 and PKCS#11 provider 1.3.0.
+It has no OTP writer. **Do not repeat provisioning on this board.**
+
+The first read-only boot returned `TEE_ERROR_NO_DATA` from the system
+PTA. The temporary factory image skipped programming on both timeout
+and incorrect UART input. A single authorized pre-Linux operation generated
+the HUK inside OP-TEE, programmed words `0x104–0x107` and reported
+`EFW HUK READBACK OK`. The factory image was replaced with the original
+read-only lab image. Four partition digests and the mapped root matched
+the verified build on both subsequent test boots. No BootROM public-key
+hash or RPMB provisioning was performed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Installed update.img | `34b3e5c1e6cac00ac4278e90f162b07b48f1a9cf08418ddbdf0672fa0751b920` |
+| Factory update.img, retired | `e59737c46d0c805b3a92c1f56f902ad38f0782db0955139a34803fab81fcf8b9` |
+| DeviceID CSR | `e98889f2de0cc30ecef6a99870b835aeddbbd248da9af6ec4b532763a4430bd0` |
+| DeviceID certificate | `936b0d75c8ef71d4ed8ef538d0298d7742a3387a83603f00182715d84c5b5d81` |
+| TLS leaf | `a15f9cf9fc0c1aee84e2d4405bb7016e874aec51271fc38d36542cc830947f83` |
+| Challenge leaf | `8d1badbad128aaca0231d29323ffb4a00817cfed008be0236736d20c513a39b9` |
+
+Run `python3 -B tests/dice_hil.py` on this builder with Python
+`cryptography`, OpenSSL, the existing workstation SSH connection and
+the pinned public artifacts in `output/dice-firmware-hqn_jmkl/`.
+The test uses a temporary loopback SSH and ADB reverse forward. It
+checks the challenge signature against a fresh nonce and rejects a
+different nonce and the TLS key. The host checks the actual TLS client
+certificate, pinned DeviceID, evidence and approved firmware record
+before returning the nonce digest. The board's unset clock starts in
+1970, so the test supplies the host epoch via OpenSSL `-attime` for
+server validation. The host uses its own clock for the client chain.
+
+Boot IDs `0ca13bcf-054f-4d97-98c6-20869e7779fd` and
+`99d51428-ea91-4fb6-b684-3194f14f2c32` produced identical CSR and
+certificate digests across a warm reboot. Power removal was not tested.
+The test CA and DeviceID certificate expire on 2026-12-22 at 10:05:37 UTC.
+The temporary CA private key and UART token were removed. To renew the
+lab trust chain, build the read-only profile with a fresh CA and enroll
+the same hardware DeviceID again. The BootROM trust anchor remains
+deferred. This test assumes trusted installed early firmware.
+
 ## Read-only OTP boot test
 
 After a normal `./efw build`, run `./efw dice firmware`. To use a specific
