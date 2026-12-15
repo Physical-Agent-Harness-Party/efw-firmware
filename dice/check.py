@@ -30,7 +30,7 @@ def validate(config, symbols, link_map, policy="huk-only"):
     if policy == "readonly":
         expected_options.update(CFG_CORE_DYN_SHM="n", CFG_EXTERNAL_DT="n")
         required.extend(("rockchip_otp_read_secure", "efw_measure_smc"))
-        for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk"):
+        for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk", "provision_blank_huk"):
             if name in symbols or name in link_map:
                 raise ValueError("Unexpected OTP provisioning code " + name)
     elif policy == "huk-only":

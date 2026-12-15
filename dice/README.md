@@ -192,8 +192,20 @@ This exercises packaging and signatures only. No DICE identity is issued.
 
 Running the separate `probe-build` BL32 can permanently provision an empty HUK field, including
 during initialization before a test command. The upstream RK3588 code
-uses a random 128-bit HUK if all four HUK words are blank. It reuses a
-nonblank value. Do not assume a partially programmed field is valid.
+uses the RK3588 hardware TRNG inside OP-TEE to generate 16 bytes if all
+four HUK words read as blank. The lab patch rejects any generated key
+with a zero word. It rechecks the blank field, compares all four words
+after programming and blocks further attempts after failure in that boot.
+Both lab readers reject a mixture of blank and nonblank words. They
+cannot distinguish a torn write leaving four nonzero words from a valid
+key after reboot. A successful read alone does not prove provisioning
+completed. The standalone probe is excluded from firmware packaging.
+
+Run `containers/run bash tests/huk_guard.sh` after fetching the pinned
+OP-TEE source to exercise both patched HUK paths with simulated OTP,
+including errors before and during programming and readback mismatches.
+The simulation does not establish physical allocation, access protection,
+power stability or programming timing on the board.
 The development build carries no simulated seed. The upstream HUK path
 differs from the vendor factory Hard HUK API. Neither the previous vendor
 identity nor full Open-DICE UDS entropy is guaranteed.

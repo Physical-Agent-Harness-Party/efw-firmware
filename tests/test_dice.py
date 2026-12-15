@@ -140,7 +140,7 @@ class UpstreamPolicy(unittest.TestCase):
         for name in ("efw_measure_smc", "plat_init_soft_prng", "platform_secure_ddr_region"):
             with self.assertRaisesRegex(ValueError, "Missing strong symbol"):
                 validate(config, symbols.replace(name, "absent"), linked, "readonly")
-        for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk"):
+        for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk", "provision_blank_huk"):
             with self.assertRaisesRegex(ValueError, "provisioning"):
                 validate(config, symbols + "\n02 T " + name, linked, "readonly")
             with self.assertRaisesRegex(ValueError, "provisioning"):
