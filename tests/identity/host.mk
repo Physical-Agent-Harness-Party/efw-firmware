@@ -14,7 +14,7 @@ upstream.a: identity/dice.o identity/mbedtls_ops.o identity/clear_memory.o ident
 	$(AR) rcs $@ $^
 test := /src/tests/identity
 p11 := /src/dice/pkcs11
-common := identity/anchor.o identity/boot.o pta.o identity/core.o upstream.a mbed.a
+common := identity/anchor.o identity/boot.o identity/uds.o pta.o identity/core.o upstream.a mbed.a
 host := host.o $(common)
 all: vectors deny evidence core.so core-certs
 pta.o: $(test)/pta.c

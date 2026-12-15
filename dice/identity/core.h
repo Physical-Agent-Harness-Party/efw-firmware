@@ -31,9 +31,10 @@ struct result {
 };
 int valid_boot_record(const uint8_t *record, const uint8_t *authority);
 int read_locked_boot(struct inputs *in);
-int authorize_enrollment(struct inputs *in);
+int derive_uds(uint8_t uds[32]);
+int authorize_enrollment(const struct inputs *in);
 const uint8_t *enrollment_root(size_t *size);
-int authorize_identity(struct inputs *in);
+int authorize_identity(const struct inputs *in);
 int device_request(const uint8_t uds[32], uint8_t csr[EFW_CSR_MAX], size_t *n);
 int identity_run(const struct inputs *in, unsigned role, struct result *out,
                  const uint8_t *fingerprint, const uint8_t *digest);

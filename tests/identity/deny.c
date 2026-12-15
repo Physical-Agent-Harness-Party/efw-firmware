@@ -38,6 +38,12 @@ static void test_sessions(void)
 
 int main(void)
 {
+    if (getenv("EFW_TEST_UDS") && strcmp(getenv("EFW_TEST_UDS"), "forbidden")) {
+        uint8_t secret[32];
+        memset(secret, 0xa5, sizeof(secret));
+        assert(!derive_uds(secret) && !memcmp(secret, (uint8_t[32]){0}, sizeof(secret)));
+        return 0;
+    }
     test_sessions();
     mbedtls_x509write_cert crt;
     mbedtls_x509write_crt_init(&crt);
@@ -56,6 +62,9 @@ int main(void)
     for (size_t i = 0; i < sizeof(der); ++i)
         assert(der[i] == 0xa5);
     puts("PASS target enrollment gate denies DeviceID CSR without output");
+    void *session = NULL;
+    csr[0].memref.size = 1;
+    assert(TA_OpenSessionEntryPoint(5, csr, &session) == TEE_SUCCESS);
     for (unsigned cmd = 1; cmd <= EFW_GET_EVIDENCE; ++cmd) {
         for (unsigned role = 1; role <= 2; ++role) {
             uint8_t buf[sizeof(struct identity)], digest[32] = {0};
@@ -68,11 +77,12 @@ int main(void)
             out->memref.buffer = buf;
             out->memref.size = cmd == 1 ? sizeof(buf) : cmd == 2 ? 64 : EFW_EVIDENCE_MAX;
             uint32_t types = cmd == 1 ? 0x61 : cmd == 2 ? 0x6551 : 0x651;
-            assert(TA_InvokeCommandEntryPoint(NULL, cmd, types, p) == TEE_ERROR_ACCESS_DENIED);
+            assert(TA_InvokeCommandEntryPoint(session, cmd, types, p) == TEE_ERROR_ACCESS_DENIED);
             assert(!out->memref.size);
             for (size_t i = 0; i < sizeof(buf); ++i)
                 assert(buf[i] == 0xa5);
         }
     }
+    TA_CloseSessionEntryPoint(session);
     puts("PASS target authorization denies both roles and all three commands without output");
 }

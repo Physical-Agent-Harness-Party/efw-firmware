@@ -20,14 +20,14 @@ static size_t read_file(const char *name, void *buf, size_t max)
     return ok ? n : 0;
 }
 
-int authorize_enrollment(struct inputs *in)
+int authorize_enrollment(const struct inputs *in)
 {
-    return read_file("uds", in->uds, 32) == 32;
+    return 1;
 }
 
-int authorize_identity(struct inputs *in)
+int authorize_identity(const struct inputs *in)
 {
-    return read_file("uds", in->uds, 32) == 32;
+    return 1;
 }
 
 TEE_Result fixture_status(TEE_Param *p)
@@ -61,7 +61,7 @@ static int execute(unsigned role, struct result *out, const uint8_t *fp, const u
     uint8_t device[CERT_MAX];
     in.device = device;
     in.device_len = read_file("device.der", device, sizeof(device));
-    int rc = read_locked_boot(&in) && authorize_identity(&in) &&
+    int rc = read_locked_boot(&in) && authorize_identity(&in) && derive_uds(in.uds) &&
              identity_run(&in, role, out, fp, digest);
     DiceClearMemory(NULL, sizeof(in), &in);
     return rc;

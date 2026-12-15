@@ -566,8 +566,8 @@ The two environments have different trust inputs.
   any device certificate exists. It validates attestation evidence and runs
   the OpenSSL tests with the
   real Open-DICE-derived keys. Identity lookup, evidence retrieval and
-  signing use the TA command dispatcher and its measurement client. A host
-  test double stands in for the measurement PTA. This exercises the chain without claiming
+  signing use the TA command dispatcher. Host doubles provide the locked
+  measurement and the system PTA derivation result. This exercises the chain without claiming
   that the inputs came from a physical device. The allocator uses the host
   heap and the host P-256 build omits OP-TEE-specific RSA code.
 * The ARM64 build uses the OP-TEE TA devkit, excludes the host inputs and
@@ -575,6 +575,21 @@ The two environments have different trust inputs.
   `output/dice-identity-*/` includes the signed TA, symbols and disassembly
   of both authorization decisions. Its disposable signing key is destroyed with the
   container. The TA is not packaged for deployment.
+
+### UDS derivation
+
+After checking the locked boot record and the relevant authorization,
+the identity TA requests 32 bytes from OP-TEE through
+`PTA_SYSTEM_DERIVE_TA_UNIQUE_KEY`. The label is `efw/dice/uds/v1`
+without a trailing NUL. The TA UUID and label must stay stable across
+updates to preserve DeviceID. Enrollment and operational keys share this
+input. Reading the public CA skips derivation entirely.
+
+The TA rejects errors, unexpected lengths and an all-zero result. It
+clears the UDS on failure and after each operation. Linux cannot choose
+the label or supply the secret. This call does not establish the origin
+or entropy of the underlying HUK. Both ARM64 authorization checks still
+deny access before the call, and the firmware uses read-only OP-TEE.
 
 ### Identity and evidence format
 

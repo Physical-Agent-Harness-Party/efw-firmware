@@ -66,7 +66,7 @@ static TEE_Result enrollment_request(uint32_t cmd, uint32_t types, TEE_Param p[4
             rc = TEE_ERROR_ITEM_NOT_FOUND;
             goto done;
         }
-    } else if (!authorize_enrollment(&in) ||
+    } else if (!authorize_enrollment(&in) || !derive_uds(in.uds) ||
                !device_request(in.uds, der, &size) || !size || size > sizeof(der)) {
         goto done;
     }
@@ -126,7 +126,7 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
     }
     if (!authorize_identity(&in))
         goto done;
-    if (!cert)
+    if (!cert || !derive_uds(in.uds))
         goto done;
     in.device = cert->der;
     in.device_len = cert->size;

@@ -9,7 +9,9 @@ PYTHONPATH=/src/tests/pkcs11 python3 /src/tests/identity/roots.py
 python3 -I /src/dice/identity/anchor.py --configured <root.der
 make -s -j8 -f /src/tests/identity/host.mk
 ./vectors
-./deny
+EFW_TEST_UDS=forbidden ./deny
+for fault in open invoke short long; do EFW_TEST_UDS="$fault" ./deny; done
+echo "PASS rejected system PTA results cleared"
 PYTHONPATH=/src/tests/pkcs11 python3 /src/tests/identity/enroll.py
 # Reuse valid enrollment inputs but link without a configured trust anchor.
 ./core-certs tls leaf >/dev/null

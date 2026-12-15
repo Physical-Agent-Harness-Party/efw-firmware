@@ -99,11 +99,19 @@ Path("uds").write_bytes(seed)
 device = enroll()
 assert spki(x509.load_der_x509_csr(get("device", "csr"))) == spki(device)
 print("PASS DeviceID CSR before enrollment, signature, stable key and missing UDS rejection", flush=True)
+assert subprocess.check_output(["./core-certs", "device", "root"],
+                               env={**os.environ, "EFW_TEST_UDS": "forbidden"}) == trusted
+for fault in ("open", "invoke", "short", "long"):
+    for args in (("device", "csr"), ("tls", "leaf"), ("challenge", "evidence")):
+        failed = subprocess.run(["./core-certs", *args], capture_output=True,
+                                env={**os.environ, "EFW_TEST_UDS": fault})
+        assert failed.returncode == 1 and not failed.stdout, fault
+print("PASS public root skips derivation and failed system PTA replies release no output", flush=True)
 for fault in ("open", "invoke", "pending", "disabled", "reserved", "unbound", "oversize"):
     setting = "EFW_TEST_OPEN_FAIL" if fault == "open" else "EFW_TEST_STATUS"
     for args in (("tls", "leaf"), ("device", "csr"), ("device", "root")):
         failed = subprocess.run(["./core-certs", *args], capture_output=True,
-                                env={**os.environ, setting: fault})
+                                env={**os.environ, setting: fault, "EFW_TEST_UDS": "forbidden"})
         assert failed.returncode == 1 and not failed.stdout, fault
 print("PASS identity TA rejects measurement session, command, state and length failures", flush=True)
 evidence = subprocess.check_output(["./evidence", "cert"])
