@@ -51,10 +51,12 @@ def enroll(ca="root"):
     assert len(request.subject) == 1 and isinstance(request.public_key().curve, ec.SECP256R1)
     serial = request.subject.get_attributes_for_oid(x509.NameOID.SERIAL_NUMBER)[0].value
     assert len(serial) == 40 and len(bytes.fromhex(serial)) == 20
-    Path("device.ext").write_text("basicConstraints=critical,CA:TRUE,pathlen:1\n"
-                                  "keyUsage=critical,keyCertSign\nsubjectKeyIdentifier=" + serial + "\n")
-    run("x509", "-req", "-inform", "DER", "-CA", ca + ".pem", "-CAkey", ca + ".key",
-        "-days", "1", "-extfile", "device.ext", "-outform", "DER", "-out", "device.der", data=csr)
+    Path("device.csr.der").write_bytes(csr)
+    out = Path("issued.der")
+    subprocess.run(["python3", "/src/dice/enroll.py", "--ca", ca + ".der",
+                    "--key", ca + ".key", "--csr", "device.csr.der",
+                    "--approved-sha256", sha256(csr).hexdigest(), "--out", out], check=True)
+    out.replace("device.der")
     device = x509.load_der_x509_certificate(Path("device.der").read_bytes())
     assert spki(device) == spki(request)
     return device
@@ -203,6 +205,7 @@ assert get("tls", "leaf") == Path("leaf.pem").read_bytes()
 enroll("other")
 denied = subprocess.run(["./core-certs", "tls", "leaf"], capture_output=True)
 assert denied.returncode == 1 and not denied.stdout
+Path("root.der").write_bytes(trusted)
 Path("device.der").write_bytes(device_bytes)
 print("PASS embedded enrollment root resists replacement of both public files", flush=True)
 saved_uds = Path("uds").read_bytes()

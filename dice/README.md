@@ -496,6 +496,35 @@ The CSR proves possession of the DeviceID key. The enrollment authority
 must independently establish which device and boot environment it trusts
 before issuing a CA certificate. The lab firmware denies this command.
 
+### Issue a DeviceID certificate offline
+
+Run the issuer on a trusted CA workstation with Python 3 and
+`cryptography` installed. Authenticate the board and its boot environment
+through an independent enrollment process. Bind that approval to the
+SHA-256 of the exact DER CSR and transfer the approved digest separately.
+The issuer cannot establish hardware provenance. A request signed by a
+software key can also pass its format and signature checks.
+
+Use the same trusted P-256 enrollment root embedded at firmware build time
+and its matching PEM private key. Keep the CA key off the board. For an
+encrypted key, add `--encrypted` to prompt for the password.
+
+```sh
+python3 dice/enroll.py --ca enrollment-ca.der --key enrollment-ca.pem \
+    --csr device.csr.der --approved-sha256 "$APPROVED_CSR_SHA256" \
+    --days 1 --out device.der
+```
+
+The issuer verifies the request signature and recomputes the Open-DICE
+subject from the P-256 public key. It issues a DeviceID CA restricted to
+certificate signing and one subordinate CA level. The lifetime defaults
+to one day, accepts 1 to 365 days and ends no later than CA expiry.
+Existing output files are preserved. Transfer only the public
+`device.der` to the board. The current read-only lab image keeps both
+authorization checks closed, so it cannot enroll or use this certificate.
+
+### Install the public DeviceID certificate
+
 For leaf operations the OP-TEE client reads the public DeviceID
 certificate from `/userdata/efw/device.der`. This must be one regular,
 nonempty DER file up to 2048 bytes. The reader rejects a symlink at the
