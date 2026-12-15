@@ -240,7 +240,7 @@ def main(argv=None):
     delta = commands.add_parser("export", help="preview or write SDK source changes for Git")
     delta.add_argument("--include", action="append", default=[])
     delta.add_argument("--write", action="store_true")
-    dice = commands.add_parser("dice", help="lab-only vendor TEE evaluation")
+    dice = commands.add_parser("dice", help="lab-only upstream OP-TEE evaluation")
     dice.add_argument("action", choices=("probe-build", "probe-test"))
     args = cli.parse_args(argv)
     if args.command == "dice":

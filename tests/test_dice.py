@@ -59,6 +59,22 @@ class ProbeTests(unittest.TestCase):
             info = ("ATK-DLRK3588 Board\n6.1.141\nvroot\n" + "0"*36 +
                     "\ntmpfs /tmp tmpfs rw\noptee: revision 3.13 (1e844e4c)\nready")
             with patch.object(probe, "board", return_value=info) as board:
-                with self.assertRaisesRegex(ValueError, "first-use OTP"):
+                with self.assertRaisesRegex(ValueError, "upstream BL32 port"):
                     probe.run_test()
                 board.assert_called_once()
+
+class UpstreamPolicy(unittest.TestCase):
+    def test_policy_drift(self):
+        from dice.check import EXPECTED, validate
+        config = "\n".join(k + "=" + v for k, v in EXPECTED.items())
+        symbols = "00 T tee_otp_get_hw_unique_key\n01 T rockchip_otp_write_secure"
+        linked = "platform_rk3588.o"
+        validate(config, symbols, linked)
+        for key in ("CFG_RK_SECURE_BOOT", "CFG_RPMB_FS", "CFG_RPMB_WRITE_KEY"):
+            with self.assertRaises(ValueError):
+                validate(config + "\n" + key + "=y", symbols, linked)
+        for obj in ("rk_secure_boot.o", "tee_rpmb_fs.o"):
+            with self.assertRaises(ValueError):
+                validate(config, symbols, linked + " " + obj)
+        with self.assertRaises(ValueError):
+            validate(config, symbols.replace(" T ", " W "), linked)

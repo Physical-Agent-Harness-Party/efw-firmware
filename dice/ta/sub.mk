@@ -1,2 +1,2 @@
 global-incdirs-y += .
-srcs-y += probe.c rk_derive_key_api.c
+srcs-y += probe.c

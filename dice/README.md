@@ -1,23 +1,46 @@
-# RK3588 factory-key feasibility probe
+# RK3588 upstream OP-TEE lab build
 
-This is a disposable development experiment. It never enrolls a DeviceID,
-updates firmware, or participates in `export-signing`. The public vendor SDK
-TA signing identity is suitable only for testing. It cannot establish that
-only our application can load under this UUID.
+Run `./efw setup` followed by `./efw dice probe-build` on the Linux builder.
+This downloads and checks the pinned [OP-TEE OS 4.9.0 source](https://github.com/OP-TEE/optee_os/tree/c2b0684fcd89929976a8726e6e3af922b48dd2c7)
+and OP-TEE client 4.0.0. The container builds BL32, its matching TA devkit,
+the diagnostic TA, a static client and a restricted supplicant. Each build
+generates a temporary TA signing key in container RAM. Keep the matching
+TA and BL32 together. Rebuilding creates a different TA signing identity.
 
-## Status and commands
+The ignored `output/dice-probe-*/` contains `tee-raw.bin`, `conf.mk`,
+`otp-policy.asm`, `optee_armtz/`, `probe` and `supplicant`. None is
+automatically included in profile 06 or the signing handoff. Building does
+not invoke any device command.
 
-After `./efw setup`, run `./efw dice probe-build`. The command builds a
-diagnostic container, checks the Buildroot-pinned OP-TEE client 4.0.0
-archive, and cross-compiles a signed AArch64 TA, static client and restricted
-supplicant. The output is under `output/dice-probe-*/`. The supplicant
-dispatches only TA loading and shared memory allocation/free. It links
-neither the filesystem handler nor RPMB implementation.
+## Irreversible first-use behavior
 
-`./efw dice probe-test` performs read-only target checks via the workstation.
-**Hardware execution is blocked before upload.** The shipping BL32 has
-no verified first-use safety case. There is no override flag. Do not run
-the vendor test application, which logs the derived key.
+Running this BL32 can permanently provision an empty HUK field, including
+during initialization before a test command. The upstream RK3588 code
+uses a random 128-bit HUK if all four HUK words are blank. It reuses a
+nonblank value. Do not assume a partially programmed field is valid.
+The development build carries no simulated seed. The upstream HUK path
+differs from the vendor factory Hard HUK API. Neither the previous vendor
+identity nor full Open-DICE UDS entropy is guaranteed.
+
+The lab patch restricts the Rockchip OTP writer to the full HUK field.
+Partial, shifted, oversized and all other requests are denied. The
+secure-boot provisioning PTA is omitted, including public-key hash and
+enable programming. RPMB storage, key writing and RPMB capability
+announcement are disabled. The build checks the generated configuration,
+link map and strong HUK symbols, and exports disassembly of the writer.
+These checks cover this lab BL32 only. SPL, U-Boot, BL31, recovery and
+other firmware still require separate review before board integration.
+
+## Board status
+
+`./efw dice probe-test` checks the current vendor target read-only and
+stops before upload. This is an offline BL32 artifact, **not a flashable
+replacement**. The upstream defaults use 0x30000000 for 32 MiB of secure
+RAM and 0x32000000 for 4 MiB of shared memory. The vendor FIT loader
+and our offline verifier expect BL32 at 0x08400000. Before booting, reconcile
+the linked address, BL31 interface, DDR protection, Linux reservations,
+shared memory and signed FIT layout. Verify the OTP field mapping against
+the board revision. The vendor security settings must remain unchanged.
 
 The 2026-12-15 inventory of serial 49bb4dccb88f6d4d showed ATK-DLRK3588,
 Linux 6.1.141, read-only SquashFS vroot, OP-TEE 3.13 (1e844e4c),
@@ -26,24 +49,6 @@ tee-supplicant. Profile 06 has security level 0. The prior UART log
 reports BL32 v1.20. The local vendor BL32 SHA-256 is
 `76eeb0b48d3dbbbbac7988355de4d07a6d0bc71fbbe880333fffba9afb7b7e6b`.
 A version string alone cannot authenticate the running image.
-
-## Why the hardware gate is closed
-
-Rockchip TEE SDK Guide V1.16.1 §§9.3, 14.3.4 and 15.2.5 describe a
-factory-derived Hard HUK and user TA derivation. The SDK wrapper opens
-the system PTA and invokes PTA_SYSTEM_DERIVE_TA_UNIQUE_KEY. It has no
-explicit storage or provisioning request. The implementation behind that
-call is proprietary. The diagram separates storage protection at security
-level 0 from other key uses, but does not establish which secret this
-particular binary uses, its entropy or its first-use behavior.
-
-Before enabling a specific binary, obtain vendor evidence or review matching
-source covering TA loading, first derivation on blank OEM fields, repeated
-derivation and error paths. Require no OTP programming, security-level
-transition or RPMB access. Confirm the image identity against the reviewed
-binary and require a matching boot record. Treat unexpected firmware,
-unknown provisioning behavior or a competing supplicant as a stop condition.
-Do not substitute upstream BL32 to answer this question.
 
 ## Protocol and acceptance
 
@@ -76,7 +81,7 @@ is zero. A signed security version and verifier policy are needed.
 A restartable TA flag alone cannot enforce a once-per-boot lock. Require a
 secure-world boot-phase boundary that closes before Linux, rejects late
 initialization even after TA unload or crash, and denies normal credentials
-in recovery. If the vendor cannot supply this guarantee, do not ship this
+in recovery. If the port cannot supply this guarantee, do not ship this
 design as measured boot. Reevaluate secure-world integration separately.
 
 Only after those gates should the lab CA certify a DeviceID, with a measured

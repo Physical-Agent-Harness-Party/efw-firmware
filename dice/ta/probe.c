@@ -2,7 +2,7 @@
 #include <mbedtls/ecp.h>
 #include <mbedtls/ecdsa.h>
 #include <mbedtls/sha256.h>
-#include "rk_derive_key_api.h"
+#include <pta_system.h>
 #include "protocol.h"
 
 static int random_bytes(void *unused, unsigned char *out, size_t n)
@@ -17,6 +17,30 @@ static void wipe(void *buf, size_t n)
     volatile uint8_t *p = buf;
     while (n--)
         *p++ = 0;
+}
+
+static TEE_Result derive(uint8_t *label, size_t len, uint8_t secret[32])
+{
+    const TEE_UUID uuid = PTA_SYSTEM_UUID;
+    TEE_TASessionHandle session = TEE_HANDLE_NULL;
+    TEE_Param params[4] = {0};
+    uint32_t origin = 0;
+    TEE_Result rc = TEE_OpenTASession(&uuid, TEE_TIMEOUT_INFINITE, 0,
+                                      params, &session, &origin);
+    if (rc != TEE_SUCCESS)
+        return rc;
+    params[0].memref.buffer = label;
+    params[0].memref.size = len;
+    params[1].memref.buffer = secret;
+    params[1].memref.size = 32;
+    rc = TEE_InvokeTACommand(session, TEE_TIMEOUT_INFINITE,
+        PTA_SYSTEM_DERIVE_TA_UNIQUE_KEY,
+        TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_MEMREF_OUTPUT,
+                        TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE), params, &origin);
+    TEE_CloseTASession(session);
+    if (rc == TEE_SUCCESS && params[1].memref.size != 32)
+        return TEE_ERROR_GENERIC;
+    return rc;
 }
 
 static TEE_Result prove(uint32_t context, const void *nonce, void *out)
@@ -40,7 +64,7 @@ static TEE_Result prove(uint32_t context, const void *nonce, void *out)
     mbedtls_mpi_init(&r);
     mbedtls_mpi_init(&s);
 
-    rc = rk_derive_ta_unique_key(label, sizeof(label)-1, secret, sizeof(secret));
+    rc = derive(label, sizeof(label)-1, secret);
     if (rc != TEE_SUCCESS)
         goto done;
     /* Reject out-of-range scalars. Never substitute random or software keys. */
@@ -51,7 +75,7 @@ static TEE_Result prove(uint32_t context, const void *nonce, void *out)
         mbedtls_ecp_mul(&group, &pub, &d, &group.G, random_bytes, NULL) ||
         mbedtls_ecp_point_write_binary(&group, &pub, MBEDTLS_ECP_PF_UNCOMPRESSED,
                                        &n, reply, 65) || n != 65 ||
-        mbedtls_sha256_ret(input, sizeof(input), hash, 0) ||
+        mbedtls_sha256(input, sizeof(input), hash, 0) ||
         mbedtls_ecdsa_sign(&group, &r, &s, &d, hash, sizeof(hash), random_bytes, NULL) ||
         mbedtls_mpi_write_binary(&r, reply+65, 32) ||
         mbedtls_mpi_write_binary(&s, reply+97, 32))

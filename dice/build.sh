@@ -2,14 +2,32 @@
 set -euo pipefail
 work=$(mktemp -d "$TMPDIR/probe.XXXXXXXX")
 sdk=/work/sdk/development
-vendor=$sdk/external/security/rk_tee_user/v2
+
 cross=$sdk/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-
 out=$1
 mkdir -p "$out/optee_armtz"
+os=/work/cache/optee-os-4.9.0.tar.gz
+echo "745d166b6ac45e862c4a179c613d73a0b7c81270cb175dcbdfee6ae711515a56  $os" | sha256sum -c -
+mkdir "$work/os"
+tar xzf "$os" --strip-components=1 -C "$work/os"
+cd "$work/os"
+python3 /probe/upstream.py
+# Per-build lab signing identity. Only the public component enters BL32.
+keydir=$(mktemp -d /dev/shm/ta.XXXXXXXX)
+trap 'rm -rf -- "$keydir"' EXIT
+openssl genrsa -out "$keydir/ta.pem" 2048
+openssl rsa -in "$keydir/ta.pem" -pubout -out "$keydir/public.pem"
+make -s -j8 TA_PUBLIC_KEY="$keydir/public.pem" PLATFORM=rockchip-rk3588 CROSS_COMPILE64="$cross" CFG_ARM64_core=y \
+    CFG_USER_TA_TARGETS=ta_arm64 CFG_RK_SECURE_BOOT=n CFG_RPMB_FS=n \
+    CFG_RPMB_ANNOUNCE_PROBE_CAP=n CFG_RPMB_WRITE_KEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_REE_FS=n \
+    CFG_SYSTEM_PTA=y O="$work/bl32"
+"${cross}nm" "$work/bl32/core/tee.elf" >"$work/symbols"
+"${cross}objdump" -d --disassemble=rockchip_otp_write_secure "$work/bl32/core/tee.elf" >"$out/otp-policy.asm"
+python3 /probe/check.py "$work/bl32/conf.mk" "$work/symbols" "$work/bl32/core/tee.map"
+cp "$work/bl32/core/tee-raw.bin" "$work/bl32/conf.mk" "$out/"
 cp -r /probe/ta "$work/"
-cp "$vendor"/ta/rk_public_api/rk_derive_key_api.{c,h} "$work/ta/"
-make -C "$work/ta" O="$work/obj" CROSS_COMPILE="$cross" \
-    TA_DEV_KIT_DIR="$vendor/export-ta_arm64"
+make -C "$work/ta" TA_SIGN_KEY="$keydir/ta.pem" O="$work/obj" CROSS_COMPILE="$cross" \
+    TA_DEV_KIT_DIR="$work/bl32/export-ta_arm64"
 cp "$work"/obj/*.ta "$out/optee_armtz/"
 
 archive=/work/cache/optee-client-4.0.0.tar.gz

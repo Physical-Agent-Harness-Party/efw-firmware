@@ -7,7 +7,7 @@ mounts=()
 bind() {
     mounts+=(--mount "type=bind,src=$1,dst=$2${3:-}")
 }
-for part in generation manifest overlay patches scripts tests release signing/owner.py; do
+for part in dice generation manifest overlay patches scripts tests release signing/owner.py; do
     bind "$repo/$part" "/src/$part" ,readonly
 done
 if [[ ${1:-} == python3 && ${2:-} == release/audit-history.py ]]; then

@@ -25,19 +25,28 @@ def check(value, message):
         raise ValueError(message)
 
 
+OS_REV = "c2b0684fcd89929976a8726e6e3af922b48dd2c7"
+OS_ARCHIVE = "optee-os-4.9.0.tar.gz"
+
+
+def fetch(cache, name, url, expected):
+    if not (cache / name).exists():
+        with tempfile.TemporaryDirectory(dir=cache) as work:
+            download = Path(work) / name
+            subprocess.run(["curl", "-fsSL", "--proto", "=https", "-o", download, url], check=True)
+            check(sha256(download.read_bytes()).hexdigest() == expected, "Archive hash mismatch")
+            download.rename(cache / name)
+
+
 def build():
     src = ROOT / "dice"
     cache = ROOT / "cache"
     check(cache.is_dir() and not cache.is_symlink(), "Run ./efw setup first")
     check((ROOT / "sdk/development/build.sh").is_file(), "Missing development SDK")
-    if not (cache / ARCHIVE).exists():
-        with tempfile.TemporaryDirectory(dir=cache) as work:
-            download = Path(work) / ARCHIVE
-            subprocess.run(["curl", "-fsSL", "--proto", "=https", "-o", download,
-                            "https://codeload.github.com/OP-TEE/optee_client/tar.gz/refs/tags/4.0.0"], check=True)
-            check(sha256(download.read_bytes()).hexdigest() ==
-                  "bcdac9c3a9f2e93c64d114667cc6d1feddf9f978992cdc2d59745885f9bd8fbe", "Client hash mismatch")
-            download.rename(cache / ARCHIVE)
+    fetch(cache, ARCHIVE, "https://codeload.github.com/OP-TEE/optee_client/tar.gz/refs/tags/4.0.0",
+          "bcdac9c3a9f2e93c64d114667cc6d1feddf9f978992cdc2d59745885f9bd8fbe")
+    fetch(cache, OS_ARCHIVE, "https://codeload.github.com/OP-TEE/optee_os/tar.gz/" + OS_REV,
+          "745d166b6ac45e862c4a179c613d73a0b7c81270cb175dcbdfee6ae711515a56")
     cmd = ["docker", "build", "-t", IMAGE]
     for var in ("http_proxy", "https_proxy", "no_proxy", "all_proxy"):
         cmd.extend(["--build-arg", var])
@@ -51,10 +60,11 @@ def build():
                         "-v", f"{src}:/probe:ro", "-v", f"{work}:/work/tmp",
                         "-e", "TMPDIR=/work/tmp", IMAGE, "/probe/build.sh", "/work/tmp/out"], check=True)
         dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
-        for name in FILES:
+        for name in (*FILES, "tee-raw.bin", "conf.mk", "otp-policy.asm"):
             path = dest / name
             path.parent.mkdir(exist_ok=True)
             shutil.copy(Path(work) / "out" / name, path)
+        print("Lab BL32 only. First use may permanently provision a blank HUK. Do not flash.")
         pointer = dest / "latest"
         pointer.write_text(dest.name)
         pointer.replace(output / ".dice-latest")
@@ -93,10 +103,9 @@ def board(script):
                                    input=b"", timeout=90).decode().strip()
 
 
-def check_vendor_service():
-    # The public TA wrapper describes a KDF, but the private firmware handles
-    # first use. Enable a specific firmware only after a reviewed safety case.
-    raise ValueError("Hardware probe blocked: BL32 v1.20 first-use OTP behavior unverified")
+def require_validated_port():
+    # The shipping Rockchip image has a different TA root and memory map.
+    raise ValueError("Hardware probe blocked: upstream BL32 port not validated for this board")
 
 
 def run_test():
@@ -118,7 +127,7 @@ echo ready""").replace("\0", "").splitlines()
           and info[-1] == "ready" and "3.13 (1e844e4c)" in info[-2], "Unexpected target or runtime")
     boot = info[3]
     check(re.fullmatch("[0-9a-f-]{36}", boot), "Invalid boot ID")
-    check_vendor_service()
+    require_validated_port()
     print(f"Board {SERIAL}, Linux {info[1]}, boot {boot}", flush=True)
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
