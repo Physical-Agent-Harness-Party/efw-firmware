@@ -56,20 +56,22 @@ done:
     return ok;
 }
 
-/* The caller supplies the pinned enrollment root from trusted configuration.
+/* Only the root compiled into this TA can authorize enrollment.
  * A device certificate may come from untrusted storage. */
 static int enrolled(const struct inputs *in, mbedtls_pk_context *key, const char name[54])
 {
+    size_t root_len = 0;
+    const uint8_t *trusted = enrollment_root(&root_len);
     mbedtls_x509_crt root, device;
     uint32_t flags = 0;
     int ok = 0;
     mbedtls_x509_crt_init(&root);
     mbedtls_x509_crt_init(&device);
-    REQUIRE(in->root && in->device && in->device_len && in->device_len <= CERT_MAX &&
-            in->root_len && in->root_len <= CERT_MAX);
-    REQUIRE(!mbedtls_x509_crt_parse_der(&root, in->root, in->root_len));
+    REQUIRE(trusted && in->device && in->device_len && in->device_len <= CERT_MAX &&
+            root_len && root_len <= CERT_MAX);
+    REQUIRE(!mbedtls_x509_crt_parse_der(&root, trusted, root_len));
     REQUIRE(!mbedtls_x509_crt_parse_der(&device, in->device, in->device_len));
-    REQUIRE(root.raw.len == in->root_len && device.raw.len == in->device_len);
+    REQUIRE(root.raw.len == root_len && device.raw.len == in->device_len);
     REQUIRE(root.ca_istrue && device.ca_istrue && device.max_pathlen == 2 &&
             device.key_usage == MBEDTLS_X509_KU_KEY_CERT_SIGN);
     REQUIRE(!device.subject.next && !MBEDTLS_OID_CMP(MBEDTLS_OID_AT_SERIAL_NUMBER,
@@ -96,6 +98,19 @@ static int append(struct result *out, const uint8_t *der, size_t len)
     return 1;
 }
 
+/* The serial is a positive DER INTEGER. Keep ID bytes unchanged for the
+ * subject and key identifiers. mbedTLS adds any necessary sign padding. */
+int set_dice_serial(mbedtls_x509write_cert *crt, uint8_t *id, size_t size)
+{
+    while (size && !*id) {
+        id++;
+        size--;
+    }
+    if (!size || size > DICE_ID_SIZE || (size == DICE_ID_SIZE && (*id & 0x80)))
+        return MBEDTLS_ERR_X509_BAD_INPUT_DATA;
+    return mbedtls_x509write_crt_set_serial_raw(crt, id, size);
+}
+
 static int issue(struct result *out, mbedtls_pk_context *signer, const char *issuer,
                  mbedtls_pk_context *key, const char *subject, unsigned role)
 {
@@ -110,7 +125,7 @@ static int issue(struct result *out, mbedtls_pk_context *signer, const char *iss
     REQUIRE(GetIdFromKey(NULL, key, serial) == kDiceResultOk);
     if (!role)
         serial[0] ^= 0x40; /* separate from the canonical attestation cert */
-    REQUIRE(!mbedtls_x509write_crt_set_serial_raw(&crt, serial, sizeof(serial)));
+    REQUIRE(!set_dice_serial(&crt, serial, sizeof(serial)));
     REQUIRE(!mbedtls_x509write_crt_set_issuer_name(&crt, issuer));
     REQUIRE(!mbedtls_x509write_crt_set_subject_name(&crt, subject));
     REQUIRE(!mbedtls_x509write_crt_set_validity(&crt, "20180322235959", "99991231235959"));

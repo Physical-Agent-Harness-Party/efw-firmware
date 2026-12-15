@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -189,11 +190,26 @@ def copy_owner(source, dest, pin):
     require(digest(dest / "SHA256SUMS") == pin, "Exported files differ from trusted manifest")
 
 
+def enrollment_ca(path):
+    resolved = path.resolve(strict=True)
+    require(not resolved.is_relative_to(ROOT / "docs/references"), "Isolated reference path")
+    with os.fdopen(os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+        info = os.fstat(f.fileno())
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 2048,
+                "Expected a regular DER enrollment CA file of 1 to 2048 bytes")
+        data = f.read(2049)
+    require(len(data) == info.st_size, "Enrollment CA changed while reading")
+    return data
+
+
 def dice_firmware(args):
     import dice_probe
     source, pin = select_bundle(args)
     authority = args.owner_spki_sha512
     require(not args.identity_runtime or authority, "Identity runtime requires --owner-spki-sha512")
+    require(args.enrollment_ca is None or args.identity_runtime,
+            "--enrollment-ca requires --identity-runtime")
+    ca = enrollment_ca(args.enrollment_ca) if args.enrollment_ca is not None else None
     if authority is not None:
         require(re.fullmatch("[0-9a-fA-F]{128}", authority) and int(authority, 16),
                 "Expected nonzero SHA-512 of owner DER SubjectPublicKeyInfo")
@@ -204,7 +220,7 @@ def dice_firmware(args):
         if args.identity_runtime:
             import dice_bridge
             runtime = Path(stage) / "runtime"
-            pin = dice_bridge.install_runtime(bundle, pin, runtime)
+            pin = dice_bridge.install_runtime(bundle, pin, runtime, ca)
             dest = dice_probe.build(bundle, pin, authority, early=runtime)
             runtime.rename(dest / "runtime")
         else:
@@ -288,6 +304,8 @@ def main(argv=None):
     firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
     firmware.add_argument("--identity-runtime", action="store_true",
                           help="package OpenSSL, the PKCS#11 module and the authorization-disabled identity TA")
+    firmware.add_argument("--enrollment-ca", type=Path,
+                          help="compile a public DER enrollment root into the identity TA")
     firmware.add_argument("--owner-spki-sha512", help="bind BL32 to the owner's public key (128 hex digits)")
     firmware.add_argument("--bundle", type=Path)
     firmware.add_argument("--manifest-sha256")

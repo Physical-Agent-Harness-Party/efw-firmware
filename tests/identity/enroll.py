@@ -44,7 +44,7 @@ def verify(evidence, issuer, device, record, authority):
     assert not binding.critical and binding.value.value == b"\x04\x20" + sha256(evidence).digest()
 
 
-def enroll():
+def enroll(ca="root"):
     csr = get("device", "csr")
     request = x509.load_der_x509_csr(csr)
     assert request.is_signature_valid and not request.extensions
@@ -53,7 +53,7 @@ def enroll():
     assert len(serial) == 40 and len(bytes.fromhex(serial)) == 20
     Path("device.ext").write_text("basicConstraints=critical,CA:TRUE,pathlen:1\n"
                                   "keyUsage=critical,keyCertSign\nsubjectKeyIdentifier=" + serial + "\n")
-    run("x509", "-req", "-inform", "DER", "-CA", "root.pem", "-CAkey", "root.key",
+    run("x509", "-req", "-inform", "DER", "-CA", ca + ".pem", "-CAkey", ca + ".key",
         "-days", "1", "-extfile", "device.ext", "-outform", "DER", "-out", "device.der", data=csr)
     device = x509.load_der_x509_certificate(Path("device.der").read_bytes())
     assert spki(device) == spki(request)
@@ -75,7 +75,6 @@ def reject(name, bad):
         path.write_bytes(original)
 
 
-issue("root", None, "ca")
 issue("other", None, "ca")
 issue("server", "root", "serverAuth")
 issue("owner", None, "ca")
@@ -185,7 +184,14 @@ for kind in ("missing", "symlink", "fifo", "directory"):
         public.unlink()
 Path("saved.der").rename(public)
 print("PASS DeviceID certificate reader rejects malformed files and CSR stays independent", flush=True)
-reject("root.der", Path("other.der").read_bytes())
+# Replacing both public files must never replace the compiled trust anchor.
+Path("root.der").write_bytes(Path("other.der").read_bytes())
+assert get("tls", "leaf") == Path("leaf.pem").read_bytes()
+enroll("other")
+denied = subprocess.run(["./core-certs", "tls", "leaf"], capture_output=True)
+assert denied.returncode == 1 and not denied.stdout
+Path("device.der").write_bytes(device_bytes)
+print("PASS embedded enrollment root resists replacement of both public files", flush=True)
 saved_uds = Path("uds").read_bytes()
 saved_device = Path("device.der").read_bytes()
 Path("uds").write_bytes(os.urandom(32))
@@ -198,3 +204,21 @@ Path("device.der").write_bytes(saved_device)
 assert get("tls", "leaf") == Path("leaf.pem").read_bytes()
 print("PASS changes to measurements, SVN, authority, UDS, enrollment and stale fingerprint", flush=True)
 exercise("core")
+
+
+# These synthetic inputs exercise both DER INTEGER leading-zero cases.
+Path("uds").write_bytes(bytes(range(32)))
+Path("authority").write_bytes(bytes(range(64)))
+for svn, expected in ((9, "00cb5abe3aa00eb7320d65ba1fb466f2159ec302"),
+                      (1147, "000b422a9ad68d3dd58f5369edda93a1b5ee947d")):
+    record = struct.pack("<IIIIQ", 1, 1, svn, 0, 654483456) + bytes(range(192))
+    Path("record").write_bytes(record)
+    device = enroll()
+    der = get("tls", "evidence")
+    cert = x509.load_der_x509_certificate(der)
+    assert cert.serial_number == int(expected, 16)
+    assert cert.subject.get_attributes_for_oid(x509.NameOID.SERIAL_NUMBER)[0].value.lower() == expected
+    issuer = x509.load_pem_x509_certificate(get("tls", "intermediates"))
+    verify(der, issuer, device, record, bytes(range(64)))
+    run("x509", "-inform", "DER", "-noout", "-serial", data=der)
+print("PASS canonical evidence serials, preserved subject IDs and issuer signatures")

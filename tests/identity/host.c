@@ -27,9 +27,6 @@ int authorize_enrollment(struct inputs *in)
 
 int authorize_identity(struct inputs *in)
 {
-    static _Thread_local uint8_t root[CERT_MAX];
-    in->root = root;
-    in->root_len = read_file("root.der", root, sizeof(root));
     return read_file("uds", in->uds, 32) == 32;
 }
 

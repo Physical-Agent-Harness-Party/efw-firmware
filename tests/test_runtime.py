@@ -1,6 +1,7 @@
 """Offline checks for the optional owner-bound runtime."""
 from argparse import Namespace
 import gzip
+from hashlib import sha256
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "signing"), str(ROOT / "scripts")]
 from dice.runtime import package
 import efw_cli
+from runtime_image import check_anchor
 
 
 class Runtime(unittest.TestCase):
@@ -18,6 +20,39 @@ class Runtime(unittest.TestCase):
         with patch.object(efw_cli, "select_bundle", return_value=(ROOT, "pin")):
             with self.assertRaisesRegex(ValueError, "requires --owner"):
                 efw_cli.dice_firmware(Namespace(identity_runtime=True, owner_spki_sha512=None))
+
+    def test_ca_requires_runtime(self):
+        with patch.object(efw_cli, "select_bundle", return_value=(ROOT, "pin")):
+            with self.assertRaisesRegex(ValueError, "requires --identity-runtime"):
+                efw_cli.dice_firmware(Namespace(identity_runtime=False, owner_spki_sha512=None,
+                                               enrollment_ca=Path("unused")))
+
+    def test_ca_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "cert"
+            for data in (b"", bytes(2049)):
+                path.write_bytes(data)
+                with self.assertRaises(ValueError):
+                    efw_cli.enrollment_ca(path)
+            path.write_bytes(b"bounded")
+            self.assertEqual(efw_cli.enrollment_ca(path), b"bounded")
+            with patch.object(efw_cli, "ROOT", Path(folder)):
+                isolated = Path(folder) / "docs/references"
+                isolated.mkdir(parents=True)
+                path.rename(isolated / "test")
+                path.symlink_to(isolated / "test")
+                with self.assertRaisesRegex(ValueError, "Isolated"):
+                    efw_cli.enrollment_ca(path)
+
+    def test_ca_pin(self):
+        frame = b"EFW-DICE-ROOT-v1\x00\x03der"
+        pin = sha256(b"der").hexdigest()
+        check_anchor(frame, pin)
+        for bad in (b"", frame[:-1], frame + frame, frame[:-1] + b"x"):
+            with self.assertRaises(ValueError):
+                check_anchor(bad, pin)
+        with self.assertRaises(ValueError):
+            check_anchor(frame, None)
 
     def test_inventory(self):
         with tempfile.TemporaryDirectory() as folder:

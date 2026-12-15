@@ -39,6 +39,11 @@ static void test_sessions(void)
 int main(void)
 {
     test_sessions();
+    mbedtls_x509write_cert crt;
+    mbedtls_x509write_crt_init(&crt);
+    uint8_t zero[DICE_ID_SIZE] = {0};
+    assert(set_dice_serial(&crt, zero, sizeof(zero)) != 0);
+    mbedtls_x509write_crt_free(&crt);
     struct inputs in = {0};
     assert(read_locked_boot(&in) && in.authority[0] == 1);
     uint8_t der[EFW_CSR_MAX];

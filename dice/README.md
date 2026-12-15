@@ -64,6 +64,24 @@ ramdisk and derives the BL32 reference from the resulting boot FIT.
 The original owner bundle and system OpenSSL installation stay unchanged.
 The new BL32 includes the ARM64 identity TA as an early TA.
 
+To pin an enrollment authority, obtain its public CA certificate from
+a trusted source. Pass one DER certificate of at most 2048 bytes. The
+lab profile accepts a self-signed P-256 root with ECDSA SHA-256, CA
+basic constraints, certificate signing usage and space for at least two
+subordinate CAs (DeviceID and measured issuer). A root without a path
+length limit is also accepted. Do not supply a private key.
+
+```sh
+./efw dice firmware --identity-runtime --owner-spki-sha512 "$OWNER_SPKI_SHA512" \
+    --enrollment-ca enrollment-ca.der
+```
+
+The command prints the SHA-256 of the DER certificate after checking
+the compiled early TA. The CA is part of BL32 and changing it requires a
+new signed build. Omitting the option leaves the TA without a trusted
+enrollment issuer. Both variants keep enrollment and signing disabled.
+The signing owner and enrollment CA serve separate roles.
+
 Use the printed lab bundle and pin with the same signing and verification
 commands above. For an additional offline check, set `LAB_NAME` to the
 printed lab directory name (for example, `dice-firmware-abcdefgh`).
@@ -74,6 +92,10 @@ second path to the original profile 06 bundle if needed.
 ```sh
 containers/run python3 tests/runtime_image.py "/work/output/$LAB_NAME" /work/output/profile-06/owner
 ```
+
+For a configured build, append `--enrollment-ca-sha256 "$CA_SHA256"` to
+the audit command. Use the independently trusted lowercase DER digest.
+The check rejects a missing or different pin on a configured image.
 
 The check extracts the shipped partitions and compares the embedded TA,
 boot measurements, owner digest, stock file listing and runtime files with
@@ -529,17 +551,22 @@ TA mbedTLS configuration. It supplies independent randomness for certificate
 signing blinding. The core uses the upstream seed-to-P-256 implementation.
 The test checks that separate processes reproduce identical certificates
 for unchanged inputs and that signatures fail on stale leaf fingerprints.
-The lab enrollment CA issues one-day certificates. Issuer and leaf dates
+The evidence, issuer and leaf certificates encode serial numbers as
+minimal positive DER integers. The subject identifier keeps all 20 bytes,
+including leading zeros. The lab enrollment CA issues one-day certificates. Issuer and leaf dates
 are fixed for reproducibility. The verifier must check chain validity and
 enrollment policy using a trusted clock.
 
 ### Remaining hardware requirements
 
-The installed runtime image reports the locked owner digest but keeps
-the identity TA closed. It predates the direct TA measurement client and
-the evidence and CSR commands and the per-session DeviceID certificate. The direct client checks the locked record but
-cannot authenticate its original sender. Before enabling the TA,
-authenticate the measurement sender and earlier boot stages, establish the HUK source
-and validate hardware isolation. Provide a trusted enrollment root, a
-verified public enrollment certificate, and a way to deliver the exported
-evidence to the verifier. The target must never accept a Linux-supplied UDS.
+The installed runtime image reports the locked owner digest and keeps
+the identity TA closed. It predates the direct measurement client, CSR
+and evidence commands, per-session DeviceID certificate and enrollment
+root configuration. The direct client checks the locked record but
+cannot authenticate its original sender.
+
+Before enabling the TA, authenticate the measurement sender and earlier
+boot stages, establish the HUK source and validate hardware isolation.
+Select the deployment enrollment root, issue a verified public DeviceID
+certificate and provide a way to deliver the exported evidence to the
+verifier. The target must never accept a Linux-supplied UDS.

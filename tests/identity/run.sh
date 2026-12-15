@@ -5,7 +5,17 @@ archive=/work/cache/optee-client-4.0.0.tar.gz
 echo "bcdac9c3a9f2e93c64d114667cc6d1feddf9f978992cdc2d59745885f9bd8fbe  $archive" | sha256sum -c -
 tar xzf "$archive"
 python3 /src/dice/pkcs11/dispatch.py optee_client-4.0.0/libckteec/include/pkcs11.h >dispatch.inc
+PYTHONPATH=/src/tests/pkcs11 python3 /src/tests/identity/roots.py
+python3 -I /src/dice/identity/anchor.py --configured <root.der
 make -s -j8 -f /src/tests/identity/host.mk
 ./vectors
 ./deny
 PYTHONPATH=/src/tests/pkcs11 python3 /src/tests/identity/enroll.py
+# Reuse valid enrollment inputs but link without a configured trust anchor.
+./core-certs tls leaf >/dev/null
+python3 -I /src/dice/identity/anchor.py
+make -s -f /src/tests/identity/host.mk -W identity/anchor.c core-certs
+rc=0
+./core-certs tls leaf >unexpected.pem || rc=$?
+test "$rc" -eq 1 && test ! -s unexpected.pem || exit 1
+echo 'PASS no operational identity without an embedded enrollment root'

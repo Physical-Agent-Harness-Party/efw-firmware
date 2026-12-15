@@ -1,4 +1,5 @@
 """Build the leaf-key module or test it against a real OpenSSL provider."""
+from hashlib import sha256
 import os
 from pathlib import Path
 import shutil
@@ -87,7 +88,7 @@ def identity_test(cache, sdk):
                            image, "bash", "/src/dice/identity/target.sh", "/out"], check=True)
     print("Offline ARM64 TA with authorization disabled:", dest)
 
-def install_runtime(bundle, pin, out):
+def install_runtime(bundle, pin, out, ca=None):
     """Build in fresh containers and replace only the disposable bundle inputs."""
     from handoff import manifest
     from stock import digest
@@ -107,9 +108,16 @@ def install_runtime(bundle, pin, out):
     for name in (ssl, PROVIDER):
         check((cache / name).resolve() == cache / name, "Unexpected runtime archive")
         base.extend(["-v", f"{cache / name}:/work/cache/{name}:ro"])
+    configured = ["--configured"] if ca is not None else []
+    subprocess.run(base + ["-i", image, "bash", "/src/dice/identity/target.sh", "/out", "early",
+                           *configured], input=ca or b"", check=True)
+    if ca is not None:
+        elf = (out / "2cd310e8-1841-4915-b98c-a87e4794a2dd.stripped.elf").read_bytes()
+        frame = b"EFW-DICE-ROOT-v1" + len(ca).to_bytes(2, "big") + ca
+        check(elf.count(frame) == 1, "Wrong embedded enrollment CA")
+        print("Enrollment CA DER SHA256:", sha256(ca).hexdigest(), flush=True)
     subprocess.run(base + [image, "bash", "/src/dice/runtime/openssl.sh", "/out/root"], check=True)
     subprocess.run(base + [image, "bash", "/src/dice/pkcs11/build.sh", "runtime", "/out/root/efw"], check=True)
-    subprocess.run(base + [image, "bash", "/src/dice/identity/target.sh", "/out", "early"], check=True)
     subprocess.run(base + ["-v", f"{bundle}:/base:ro", "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
                            image, "python3", "-I", "/src/dice/runtime/package.py", pin], check=True)
     for name in ("boot.img", "rootfs.img"):

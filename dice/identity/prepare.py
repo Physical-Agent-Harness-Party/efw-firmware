@@ -35,4 +35,8 @@ assert "#define DICE_PROFILE_NAME NULL" in (ta / "dice/profile_name.h").read_tex
 s = s.replace("static DiceResult SetupKeyPair(", '#include "core.h"\nDiceResult SetupKeyPair(')
 s = s.replace("static DiceResult GetIdFromKey(", "DiceResult GetIdFromKey(")
 s = s.replace("static void GetNameFromId(", "void GetNameFromId(")
+# Use the same canonical DER serial encoding as the TLS issuer and leaves.
+setter = "mbedtls_x509write_crt_set_serial_raw("
+assert s.count(setter) == 1
+s = s.replace(setter, "set_dice_serial(")
 (ta / "mbedtls_ops.c").write_text(s)

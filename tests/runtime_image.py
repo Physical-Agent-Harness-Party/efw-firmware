@@ -1,4 +1,5 @@
 """Inspect a signed runtime image after successful efw verify."""
+import argparse
 import gzip
 from hashlib import sha256, sha512
 from pathlib import Path
@@ -36,7 +37,22 @@ def extract(image, work):
             print(name, size, digest.hexdigest())
 
 
-def audit(lab, stock, work):
+def check_anchor(elf, expected):
+    marker = b"EFW-DICE-ROOT-v1"
+    if marker not in elf:
+        require(expected is None, "Missing enrollment CA")
+        return
+    require(elf.count(marker) == 1, "Ambiguous enrollment CA")
+    start = elf.index(marker) + len(marker)
+    size, = struct.unpack_from(">H", elf, start)
+    der = elf[start + 2:start + 2 + size]
+    require(len(der) == size <= 2048, "Invalid enrollment CA length")
+    digest = sha256(der).hexdigest() if size else None
+    require(expected == digest, "Unexpected enrollment CA SHA256")
+    print("Enrollment CA DER SHA256", digest or "unconfigured")
+
+
+def audit(lab, stock, work, expected=None):
     extract(lab / "signed/update.img", work)
     runtime = lab / "runtime"
     ub = (work / "uboot").read_bytes()
@@ -46,8 +62,13 @@ def audit(lab, stock, work):
     raw = gzip.decompress(owner.unpack_fit(single, owner.FIRM, scratch=work)["optee"])
     elf = (runtime / "2cd310e8-1841-4915-b98c-a87e4794a2dd.stripped.elf").read_bytes()
     require(raw == (lab / "tee-raw.bin").read_bytes() and raw.count(elf) == 1, "Early TA")
-    gate = re.findall(rb"^\s*[0-9a-f]+:\s+([0-9a-f]+)", (runtime / "gate.asm").read_bytes(), re.M)
-    require(gate == [b"52800000", b"d65f03c0"], "Authorization gate")
+    check_anchor(elf, expected)
+    gates = ["gate.asm"]
+    if expected or (runtime / "enrollment.asm").exists():
+        gates.append("enrollment.asm")
+    for name in gates:
+        gate = re.findall(rb"^\s*[0-9a-f]+:\s+([0-9a-f]+)", (runtime / name).read_bytes(), re.M)
+        require(gate == [b"52800000", b"d65f03c0"], "Authorization gate " + name)
     rootfs = work / "rootfs"
     boot = owner.unpack_fit(work / "boot", owner.LINUX, scratch=work)
     owner.verity(boot["ramdisk"], rootfs)
@@ -78,5 +99,10 @@ def audit(lab, stock, work):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("lab", type=Path)
+    parser.add_argument("stock", type=Path)
+    parser.add_argument("--enrollment-ca-sha256")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        audit(Path(sys.argv[1]), Path(sys.argv[2]), Path(tmp))
+        audit(args.lab, args.stock, Path(tmp), args.enrollment_ca_sha256)

@@ -1,6 +1,14 @@
 #!/bin/bash
 set -euo pipefail
+if [[ ${3:-} == --configured ]]; then
+    cat >"$TMPDIR/root.der"
+fi
 source /src/dice/identity/prepare.sh
+if [[ ${3:-} == --configured ]]; then
+    python3 -I /src/dice/identity/anchor.py --configured <root.der
+else
+    python3 -I /src/dice/identity/anchor.py
+fi
 cross=/work/sdk/development/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-
 openssl genrsa -out ta.key 2048
 openssl rsa -in ta.key -pubout -out ta.pub
@@ -11,7 +19,7 @@ make -s -C identity TA_SIGN_KEY="$PWD/ta.key" O="$PWD/obj" CROSS_COMPILE="$cross
     TA_DEV_KIT_DIR="$PWD/kit/export-ta_arm64"
 elf=obj/2cd310e8-1841-4915-b98c-a87e4794a2dd.elf
 "${cross}nm" "$elf" >symbols
-for symbol in DiceMainFlow identity_run read_locked_boot device_request authorize_enrollment authorize_identity TA_InvokeCommandEntryPoint; do
+for symbol in DiceMainFlow identity_run read_locked_boot enrollment_root device_request authorize_enrollment authorize_identity TA_InvokeCommandEntryPoint; do
     grep " T $symbol$" symbols
 done
 if grep -E 'fixture|host_inputs|rockchip_otp_write|rpmb' symbols; then exit 1; fi
