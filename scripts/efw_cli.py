@@ -259,6 +259,7 @@ def main(argv=None):
     actions = dice.add_subparsers(dest="action", required=True)
     actions.add_parser("probe-build")
     actions.add_parser("probe-test")
+    actions.add_parser("status-test", help="compare locked lab boot measurements with the reviewed record")
     firmware = actions.add_parser("firmware", help="prepare isolated lab signing inputs with fresh BL32")
     firmware.add_argument("--bundle", type=Path)
     firmware.add_argument("--manifest-sha256")
@@ -268,6 +269,8 @@ def main(argv=None):
         require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR")
         if args.action == "firmware":
             return dice_firmware(args)
+        if args.action == "status-test":
+            return dice_probe.status_test()
         return dice_probe.build() if args.action == "probe-build" else dice_probe.run_test()
     if args.command in ("setup", "build", "sign"):
         require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR to an existing directory")

@@ -191,3 +191,35 @@ Open-DICE issuer and separate non-CA TLS and challenge keys. The future
 PKCS#11 module will expose leaf handles to OpenSSL. The verifier trusts the
 installed SPL and evaluates boot identity only. Linux root may still use
 the live signing service. No production or hardware-binding claim is made.
+
+## Read-only measurement test on 2026-12-15
+
+Board `49bb4dccb88f6d4d` booted the signed 4.11 lab build from `ba5c088`.
+These SHA-256 values identify the exact build tested.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Owner manifest | `eadad0dc03bb169a65d4be48962a0c3d6c9cb82789e25a91851441e62771f367` |
+| Signed update.img | `388e522c65372ca11c87cbf84f62a8e71ecbd98be09a7be02c4dfb8d985dca31` |
+| Uncompressed BL32 | `de48d6bcc6bf958cfbc1b1f2d8b2706d9fc3233c0c64b6c5d82b9a8385df6324` |
+| U-Boot partition | `c9dea2a82afd3abb70e70ac01de2034d57e37e3fb75196be15d9b8b2677c9dfd` |
+| Locked record | `f2eb2a91d3aa1291cbb93932d57da8ef36924a7fe3465d5e69679801354ef821` |
+
+The updater reported `verified: false`. Separate readback of the packaged
+lengths of U-Boot, boot, recovery and rootfs matched the signed image.
+UART reported normal boot and a locked record before kernel startup.
+Linux 6.1.141 initialized OP-TEE 4.11. The mapped vroot digest matched
+the previous profile 06 build.
+
+Run `./efw dice status-test` from the builder with this image running.
+It checks the serial, model, kernel, OP-TEE revision, U-Boot and mapped
+root, then stages a static client in board tmpfs and checks its digest.
+Two independent processes each check the short-buffer response and read
+the locked record through libteec. Both records must match the reviewed
+reference on one boot. The client requires no supplicant or TA file.
+The host removes its temporary board files after the test. The older
+`probe-test` remains pinned to the separate 4.9 HUK diagnostic image.
+
+The status check passed on the initial normal boot. It does not verify
+the sender's identity or exercise cold reset, recovery, provisioning or
+credential issuance. No OTP or RPMB programming was requested.

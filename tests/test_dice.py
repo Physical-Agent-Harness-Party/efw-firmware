@@ -207,3 +207,29 @@ class BootTests(unittest.TestCase):
             bad[offset:offset + len(value)] = value
             with self.assertRaises(ValueError):
                 selected_dtb(bad)
+
+
+class StatusTests(unittest.TestCase):
+    def test_record_and_boot_must_match(self):
+        record = bytes(range(216))
+        good = record.hex()
+        other = "ff" + good[2:]
+        with patch.object(probe, "STATUS_RECORD", sha256(record).hexdigest()):
+            probe.verify_status([good, good, "boot"], "boot")
+            for lines in ([good], [good, good, "reset"], [good, other, "boot"],
+                          [other, other, "boot"], [good[:-2], good[:-2], "boot"],
+                          ["z" * 432, "z" * 432, "boot"]):
+                with self.assertRaises(ValueError):
+                    probe.verify_status(lines, "boot")
+
+    def test_status_rejects_old_port_and_wrong_uboot(self):
+        boot = "0" * 36
+        info = ("ATK-DLRK3588 Board\n6.1.141\nvroot\n" + boot +
+                "\ntmpfs /tmp tmpfs rw\noptee: revision 4.11\nready")
+        old = "\n".join([probe.UBOOT_SHA + "  -", probe.VROOT_SHA + "  /dev/dm-0", boot])
+        for replies in ([info.replace("4.11", "4.9")], [info, old]):
+            with patch.object(probe, "board", side_effect=replies), \
+                    patch.object(probe, "diagnostic_client") as build:
+                with self.assertRaises(ValueError):
+                    probe.status_test()
+                build.assert_not_called()

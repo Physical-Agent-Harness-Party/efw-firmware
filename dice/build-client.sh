@@ -16,6 +16,10 @@ sed -i '/^static uint32_t process_rpmb(/,/^}/d
     /case OPTEE_MSG_RPC_CMD_GPROF:/,/default:/{ /default:/!d; }' tee-supplicant/src/tee_supplicant.c
 common=(-O2 -static -pthread -Ilibteec/include -Ilibteec/src -DDEBUGLEVEL_0
         '-DBINARY_PREFIX="probe"' libteec/src/{tee_client_api,teec_trace}.c)
+if [[ ${2:-} == status-only ]]; then
+    "${cross}gcc" "${common[@]}" -D_GNU_SOURCE "$src/status.c" -o "$out/status"
+    exit 0
+fi
 "${cross}gcc" "${common[@]}" -D_GNU_SOURCE "$src/client.c" -o "$out/probe"
 if [[ ${2:-} == client-only ]]; then
     exit 0

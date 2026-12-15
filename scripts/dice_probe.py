@@ -137,7 +137,7 @@ PINS = {
 }
 
 
-def diagnostic_client():
+def diagnostic_client(status=False):
     # Recompile the normal-world client without regenerating the TA signing key.
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as work:
         subprocess.run(["docker", "run", "--rm", "--pull=never", "--network", "none",
@@ -145,8 +145,8 @@ def diagnostic_client():
                         "-v", f"{ROOT}/sdk:/work/sdk:ro", "-v", f"{ROOT}/cache:/work/cache:ro",
                         "-v", f"{ROOT}/dice:/probe:ro", "-v", f"{work}:/work/tmp",
                         "-e", "TMPDIR=/work/tmp", IMAGE, "/bin/bash", "/probe/build-client.sh",
-                        "/work/tmp", "client-only"], check=True)
-        return (Path(work) / "probe").read_bytes()
+                        "/work/tmp", "status-only" if status else "client-only"], check=True)
+        return (Path(work) / ("status" if status else "probe")).read_bytes()
 
 
 def probe_archive():
@@ -177,7 +177,11 @@ def probe_archive():
     return folder, buf.getvalue()
 
 
-def run_test():
+STATUS_UBOOT = "c9dea2a82afd3abb70e70ac01de2034d57e37e3fb75196be15d9b8b2677c9dfd"
+STATUS_RECORD = "f2eb2a91d3aa1291cbb93932d57da8ef36924a7fe3465d5e69679801354ef821"
+
+
+def checked_boot(version, uboot):
     info = board("""cat /proc/device-tree/model
 echo
 uname -r
@@ -189,17 +193,51 @@ test -c /dev/tee0 && test -c /dev/teepriv0
 if pidof tee-supplicant || pidof supplicant; then exit 1; fi
 echo ready""").replace("\0", "").splitlines()
     check(len(info) == 7 and info[:3] == ["ATK-DLRK3588 Board", "6.1.141", "vroot"]
-          and info[-1] == "ready" and info[-2].endswith("optee: revision 4.9")
+          and info[-1] == "ready" and info[-2].endswith("optee: revision " + version)
           and "noexec" not in info[4], "Unexpected target or upstream BL32 port")
     boot = info[3]
     check(re.fullmatch("[0-9a-f-]{36}", boot), "Invalid boot ID")
     hashes = board("""head -c 4194304 /dev/block/by-name/uboot | sha256sum
 sha256sum /dev/dm-0
 cat /proc/sys/kernel/random/boot_id""").splitlines()
-    check(hashes == [UBOOT_SHA + "  -", VROOT_SHA + "  /dev/dm-0", boot],
+    check(hashes == [uboot + "  -", VROOT_SHA + "  /dev/dm-0", boot],
           "Unexpected boot partition, mapped root or boot ID")
+    return boot
+
+
+def verify_status(lines, boot):
+    check(len(lines) == 3 and lines[-1] == boot, "Incomplete run or boot changed")
+    check(lines[0] == lines[1] and re.fullmatch("[0-9a-f]{432}", lines[0]) and
+          sha256(bytes.fromhex(lines[0])).hexdigest() == STATUS_RECORD,
+          "Unexpected OP-TEE measurement record")
+
+
+def status_test():
+    boot = checked_boot("4.11", STATUS_UBOOT)
+    data = diagnostic_client(status=True)
+    directory = "/tmp/efw-status-" + secrets.token_hex(10)
+    check(board(f"umask 077; mkdir {directory} && echo created") == "created", "Staging failed")
+    try:
+        adb = f'adb -s {SERIAL} shell -T "base64 -d >{directory}/status"'
+        subprocess.run(["ssh", "-T", "workstation", adb], input=base64.encodebytes(data),
+                       check=True, timeout=120)
+        lines = board(f"""test "$(cat /proc/sys/kernel/random/boot_id)" = "{boot}"
+cd {directory}
+echo '{sha256(data).hexdigest()}  status' | sha256sum -c - >/dev/null
+chmod 700 status
+timeout 10 ./status
+timeout 10 ./status
+cat /proc/sys/kernel/random/boot_id""").splitlines()
+        verify_status(lines, boot)
+    finally:
+        board(f"rm -f {directory}/status; rmdir {directory}")
+    print(f"Board {SERIAL}, boot {boot}, OP-TEE 4.11 locked twice, record SHA256 {STATUS_RECORD}")
+
+
+def run_test():
+    boot = checked_boot("4.9", UBOOT_SHA)
     folder, data = probe_archive()
-    print(f"Board {SERIAL}, Linux {info[1]}, boot {boot}", flush=True)
+    print(f"Board {SERIAL}, Linux 6.1.141, boot {boot}", flush=True)
     directory = "/tmp/efw-probe-" + secrets.token_hex(10)
     challenges = [(c, secrets.token_bytes(32)) for c in "ABAB"]
     calls = "\n".join(f"timeout 10 ./probe {c} {nonce.hex()}" for c, nonce in challenges)
