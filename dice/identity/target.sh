@@ -9,6 +9,12 @@ if [[ ${3:-} == --configured ]]; then
 else
     python3 -I /src/dice/identity/anchor.py
 fi
+if [[ ${4:-} == --lab-identity ]]; then
+    [[ $2 == early && $3 == --configured && -s root.der ]]
+    echo 'cflags-authorize.c-y += -DEFW_LAB_IDENTITY' >>identity/sub.mk
+    echo 'cflags-uds.c-y += -DEFW_LAB_IDENTITY' >>identity/sub.mk
+    echo 'WARNING lab identity assumes trusted early firmware'
+fi
 cross=/work/sdk/development/prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-
 openssl genrsa -out ta.key 2048
 openssl rsa -in ta.key -pubout -out ta.pub
@@ -26,6 +32,10 @@ if grep -E 'fixture|host_inputs|rockchip_otp_write|rpmb' symbols; then exit 1; f
 for gate in identity enrollment; do
     "${cross}objdump" -d --disassemble="authorize_$gate" "$elf" >"$gate.asm"
     cat "$gate.asm"
+    if [[ ${4:-} == --lab-identity ]]; then
+        grep -Eq '(^|[[:space:]])(b|bl)[[:space:]]' "$gate.asm"
+        continue
+    fi
     test "$(awk '/^[[:space:]]*[0-9a-f]+:/ {print $2}' "$gate.asm" | xargs)" = "52800000 d65f03c0"
 done
 cp identity.asm "$1/gate.asm"

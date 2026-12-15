@@ -2,6 +2,9 @@
 #include <tee_internal_api.h>
 #include <pta_system.h>
 #include "core.h"
+#ifdef EFW_LAB_IDENTITY
+#include <trace.h>
+#endif
 
 /* Called only after authorization. The system PTA binds the derivation to
  * this TA's UUID. Changing either the UUID or label changes DeviceID. */
@@ -26,6 +29,10 @@ int derive_uds(uint8_t uds[32])
         TEE_PARAM_TYPES(TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_MEMREF_OUTPUT,
                         TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE), p, &origin);
     TEE_CloseTASession(session);
+#ifdef EFW_LAB_IDENTITY
+    if (rc != TEE_SUCCESS)
+        EMSG("EFW system PTA derivation failed 0x%08x", rc);
+#endif
     if (rc != TEE_SUCCESS || p[1].memref.size != 32 || !memcmp(uds, (uint8_t[32]){0}, 32)) {
         DiceClearMemory(NULL, 32, uds);
         return 0;

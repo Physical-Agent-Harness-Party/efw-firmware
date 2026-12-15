@@ -20,16 +20,6 @@ static size_t read_file(const char *name, void *buf, size_t max)
     return ok ? n : 0;
 }
 
-int authorize_enrollment(const struct inputs *in)
-{
-    return 1;
-}
-
-int authorize_identity(const struct inputs *in)
-{
-    return 1;
-}
-
 TEE_Result fixture_status(TEE_Param *p)
 {
     uint8_t *reply = p[1].memref.buffer;

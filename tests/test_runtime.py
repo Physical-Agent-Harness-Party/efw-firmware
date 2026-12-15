@@ -27,6 +27,12 @@ class Runtime(unittest.TestCase):
                 efw_cli.dice_firmware(Namespace(identity_runtime=False, owner_spki_sha512=None,
                                                enrollment_ca=Path("unused")))
 
+    def test_lab_identity_requires_ca(self):
+        with patch.object(efw_cli, "select_bundle", return_value=(ROOT, "pin")):
+            with self.assertRaisesRegex(ValueError, "--lab-identity requires"):
+                efw_cli.dice_firmware(Namespace(identity_runtime=True, owner_spki_sha512="a"*128,
+                                               lab_identity=True, enrollment_ca=None))
+
     def test_ca_file(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "cert"

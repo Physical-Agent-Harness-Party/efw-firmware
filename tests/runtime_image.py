@@ -52,7 +52,7 @@ def check_anchor(elf, expected):
     print("Enrollment CA DER SHA256", digest or "unconfigured")
 
 
-def audit(lab, stock, work, expected=None):
+def audit(lab, stock, work, expected=None, lab_identity=False):
     extract(lab / "signed/update.img", work)
     runtime = lab / "runtime"
     ub = (work / "uboot").read_bytes()
@@ -68,7 +68,23 @@ def audit(lab, stock, work, expected=None):
         gates.append("enrollment.asm")
     for name in gates:
         gate = re.findall(rb"^\s*[0-9a-f]+:\s+([0-9a-f]+)", (runtime / name).read_bytes(), re.M)
-        require(gate == [b"52800000", b"d65f03c0"], "Authorization gate " + name)
+        if lab_identity:
+            require(expected and len(gate) == 1 and b"<permitted>" in (runtime / name).read_bytes(),
+                    "Missing lab authorization " + name)
+            symbols = {s.split()[-1]: int(s.split()[0], 16)
+                       for s in (runtime / "symbols").read_text().splitlines()
+                       if " T " in s or " t " in s}
+            addr = symbols["authorize_identity" if name == "gate.asm" else "authorize_enrollment"]
+            branch = 0x14000000 | (((symbols["permitted"] - addr) // 4) & 0x3ffffff)
+            ph = struct.unpack_from("<Q", elf, 32)[0]
+            stride, count = struct.unpack_from("<HH", elf, 54)
+            headers = [struct.unpack_from("<IIQQQQ", elf, ph + n * stride) for n in range(count)]
+            offsets = [o + addr - v for t, flags, o, v, _, size in headers
+                       if t == 1 and flags & 1 and v <= addr and addr + 4 <= v + size]
+            require(len(offsets) == 1 and struct.unpack_from("<I", elf, offsets[0])[0] ==
+                    int(gate[0], 16) == branch, "Invalid lab gate branch")
+        else:
+            require(gate == [b"52800000", b"d65f03c0"], "Authorization gate " + name)
     rootfs = work / "rootfs"
     boot = owner.unpack_fit(work / "boot", owner.LINUX, scratch=work)
     owner.verity(boot["ramdisk"], rootfs)
@@ -103,6 +119,7 @@ if __name__ == "__main__":
     parser.add_argument("lab", type=Path)
     parser.add_argument("stock", type=Path)
     parser.add_argument("--enrollment-ca-sha256")
+    parser.add_argument("--lab-identity", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        audit(args.lab, args.stock, Path(tmp), args.enrollment_ca_sha256)
+        audit(args.lab, args.stock, Path(tmp), args.enrollment_ca_sha256, args.lab_identity)

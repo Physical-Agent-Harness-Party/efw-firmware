@@ -15,7 +15,9 @@ upstream.a: identity/dice.o identity/mbedtls_ops.o identity/clear_memory.o ident
 test := /src/tests/identity
 p11 := /src/dice/pkcs11
 common := identity/anchor.o identity/boot.o identity/uds.o pta.o identity/core.o upstream.a mbed.a
-host := host.o $(common)
+lab.o: identity/authorize.c
+	$(CC) $(CFLAGS) -DEFW_LAB_IDENTITY -c $< -o $@
+host := host.o lab.o $(common)
 all: vectors deny evidence core.so core-certs
 pta.o: $(test)/pta.c
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -25,7 +27,7 @@ vectors: $(test)/vectors.cc $(host)
 	$(CXX) $(filter-out -std=c11,$(CFLAGS)) $^ -o $@
 deny: $(test)/deny.c identity/authorize.c $(common)
 	$(CC) $(CFLAGS) $^ -o $@
-evidence: $(test)/host.c $(common)
+evidence: $(test)/host.c lab.o $(common)
 	$(CC) $(CFLAGS) -DHOST_TOOL $^ -o $@
 core.so: $(p11)/module.c $(test)/dispatch.c $(host)
 	$(CC) $(CFLAGS) -I. -Ioptee_client-4.0.0/libckteec/include -shared -pthread -Wl,-z,defs $^ -o $@

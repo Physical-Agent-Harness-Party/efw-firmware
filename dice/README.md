@@ -82,6 +82,16 @@ new signed build. Omitting the option leaves the TA without a trusted
 enrollment issuer. Both variants keep enrollment and signing disabled.
 The signing owner and enrollment CA serve separate roles.
 
+For hardware evaluation under physical control, add `--lab-identity` to
+the configured command and to the image audit below. This separate opt-in
+requires both authority inputs. It trusts the installed early boot firmware
+and permits the identity TA to request its HUK-derived secret only after
+the measurement PTA returns a locked, owner-bound normal boot. The
+firmware remains OTP read-only. An unavailable HUK prevents enrollment.
+There is no software key fallback. A substituted bootloader or secure
+world invalidates this development trust model. Never treat these lab
+credentials as production proof of secure boot.
+
 Use the printed lab bundle and pin with the same signing and verification
 commands above. For an additional offline check, set `LAB_NAME` to the
 printed lab directory name (for example, `dice-firmware-abcdefgh`).
@@ -506,7 +516,7 @@ efw-dice-certs device csr > device.csr.der &&
 
 The CSR proves possession of the DeviceID key. The enrollment authority
 must independently establish which device and boot environment it trusts
-before issuing a CA certificate. The lab firmware denies this command.
+before issuing a CA certificate. The default lab firmware denies this command.
 
 ### Issue a DeviceID certificate offline
 
@@ -532,7 +542,7 @@ subject from the P-256 public key. It issues a DeviceID CA restricted to
 certificate signing and one subordinate CA level. The lifetime defaults
 to one day, accepts 1 to 365 days and ends no later than CA expiry.
 Existing output files are preserved. Transfer only the public
-`device.der` to the board. The current read-only lab image keeps both
+`device.der` to the board. The default lab image keeps both
 authorization checks closed, so it cannot enroll or use this certificate.
 
 ### Install the public DeviceID certificate
@@ -629,8 +639,8 @@ input. Reading the public CA skips derivation entirely.
 The TA rejects errors, unexpected lengths and an all-zero result. It
 clears the UDS on failure and after each operation. Linux cannot choose
 the label or supply the secret. This call does not establish the origin
-or entropy of the underlying HUK. Both ARM64 authorization checks still
-deny access before the call, and the firmware uses read-only OP-TEE.
+or entropy of the underlying HUK. Default ARM64 builds deny access before
+the call. The opt-in lab profile still requires a real HUK.
 
 ### Identity and evidence format
 
@@ -710,12 +720,12 @@ application example and requires no TLS protocol changes.
 
 ### Remaining hardware requirements
 
-The installed runtime checks the locked owner digest inside the identity
+The identity runtime checks the locked owner digest inside the identity
 TA and exposes the configured lab CA for inspection. The measurement
-client cannot authenticate the original sender of the record. Both
-enrollment and operational key authorization remain disabled.
+client cannot authenticate the original sender of the record. The default build keeps
+enrollment and operational key authorization disabled.
 
-Before enabling the TA, authenticate the measurement sender and earlier
+Before production use, authenticate the measurement sender and earlier
 boot stages, establish the HUK source and validate hardware isolation.
 Select the deployment enrollment root, issue a verified public DeviceID
 certificate and integrate the evidence exchange into the deployed

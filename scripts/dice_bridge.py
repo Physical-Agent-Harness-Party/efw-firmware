@@ -88,7 +88,7 @@ def identity_test(cache, sdk):
                            image, "bash", "/src/dice/identity/target.sh", "/out"], check=True)
     print("Offline ARM64 TA with authorization disabled:", dest)
 
-def install_runtime(bundle, pin, out, ca=None):
+def install_runtime(bundle, pin, out, ca=None, *, lab_identity=False):
     """Build in fresh containers and replace only the disposable bundle inputs."""
     from handoff import manifest
     from stock import digest
@@ -109,6 +109,9 @@ def install_runtime(bundle, pin, out, ca=None):
         check((cache / name).resolve() == cache / name, "Unexpected runtime archive")
         base.extend(["-v", f"{cache / name}:/work/cache/{name}:ro"])
     configured = ["--configured"] if ca is not None else []
+    if lab_identity:
+        check(ca, "Missing enrollment CA for lab identity")
+        configured.append("--lab-identity")
     subprocess.run(base + ["-i", image, "bash", "/src/dice/identity/target.sh", "/out", "early",
                            *configured], input=ca or b"", check=True)
     if ca is not None:
