@@ -101,14 +101,31 @@ U-Boot still asks for a vendor verified-boot flag TA. It was absent
 required signature support. The selected FIT RSA check passed. OP-TEE
 printed a development configuration warning. This boot does not establish
 production security, DDR isolation, or HUK availability. Verify the OTP
-field mapping before programming. The standalone `probe-test` still
-targets the old vendor inventory and cannot run against this image.
+field mapping before programming.
 
 Local logs are `logs/dice-boot-uart.log`, `logs/dice-uf.log` and
 `logs/dice-readback.log`. The previous vendor BL32 v1.20 digest was
 `76eeb0b48d3dbbbbac7988355de4d07a6d0bc71fbbe880333fffba9afb7b7e6b`.
 The [known-good profile 06 image](../docs/local-development.md#profile-06-board-test-on-2026-12-14)
 remains available for recovery.
+
+## Read-only derivation test
+
+Run `./efw dice probe-test` against the board and retained artifacts from
+the verified first boot above. The harness compares the U-Boot partition,
+mapped root, BL32, restricted supplicant and TA against reviewed digests.
+These pins apply only to that build. Every new TA signer requires a fresh
+firmware review and corresponding pins. The diagnostic client is rebuilt
+in the existing offline container with pinned libteec. The test stages a
+hash-checked archive in private board tmpfs and removes it on exit.
+
+On the first upstream boot all four sessions opened the signed TA and
+received `TEEC_ERROR_BAD_PARAMETERS` from the TA on a deliberately empty
+request. Every valid proof request then returned `TEE_ERROR_NO_DATA`
+with trusted-application origin. The harness exits unsuccessfully in this
+case. The upstream read-only derivation path cannot provide a HUK on this
+board. This is consistent with an empty field, but establishes neither
+the physical OTP contents nor the vendor Device Root Key status.
 
 ## Protocol and acceptance
 

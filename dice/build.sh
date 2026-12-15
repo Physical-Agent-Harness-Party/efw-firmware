@@ -42,16 +42,4 @@ make -C "$work/ta" TA_SIGN_KEY="$keydir/ta.pem" O="$work/obj" CROSS_COMPILE="$cr
     TA_DEV_KIT_DIR="$work/bl32/export-ta_arm64"
 cp "$work"/obj/*.ta "$out/optee_armtz/"
 
-archive=/work/cache/optee-client-4.0.0.tar.gz
-echo "bcdac9c3a9f2e93c64d114667cc6d1feddf9f978992cdc2d59745885f9bd8fbe  $archive" | sha256sum -c -
-tar xzf "$archive" -C "$work"
-cd "$work/optee_client-4.0.0"
-# Only TA loading and shared-memory RPCs. Never compile storage or RPMB handlers.
-sed -i '/^static uint32_t process_rpmb(/,/^}/d
-    /case OPTEE_MSG_RPC_CMD_FS:/,/case OPTEE_MSG_RPC_CMD_SHM_ALLOC:/{ /SHM_ALLOC/!d; }
-    /case OPTEE_MSG_RPC_CMD_GPROF:/,/default:/{ /default:/!d; }' tee-supplicant/src/tee_supplicant.c
-common=(-O2 -static -pthread -Ilibteec/include -Ilibteec/src -DDEBUGLEVEL_0
-        '-DBINARY_PREFIX="probe"' libteec/src/{tee_client_api,teec_trace}.c)
-"${cross}gcc" "${common[@]}" -D_GNU_SOURCE /probe/client.c -o "$out/probe"
-"${cross}gcc" "${common[@]}" -D_GNU_SOURCE -Itee-supplicant/src '-DTEEC_LOAD_PATH="."' \
-    '-DTEE_FS_PARENT_PATH="."' tee-supplicant/src/{tee_supplicant,teec_ta_load}.c -o "$out/supplicant"
+/bin/bash /probe/build-client.sh "$out"

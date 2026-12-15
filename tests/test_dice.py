@@ -1,4 +1,7 @@
 """Exercise the wire protocol with ephemeral software fixtures only."""
+import io
+import tarfile
+from hashlib import sha256
 import os
 from pathlib import Path
 import subprocess
@@ -50,6 +53,49 @@ class ProbeTests(unittest.TestCase):
         for damaged in [result[1], result[2], "04"]:
             with self.assertRaises(ValueError):
                 probe.verify_run(self.challenges, [damaged, *result[1:]])
+
+    def test_missing_derivation_is_not_a_success(self):
+        with self.assertRaisesRegex(ValueError, "HUK derivation unavailable"):
+            probe.verify_run(self.challenges, ["TA_NO_DATA"] * 4)
+        with self.assertRaisesRegex(ValueError, "Inconsistent"):
+            probe.verify_run(self.challenges, ["TA_NO_DATA"] * 3 + ["04"])
+
+    def test_readback_mismatch_before_staging(self):
+        boot = "0" * 36
+        info = ("ATK-DLRK3588 Board\n6.1.141\nvroot\n" + boot +
+                "\ntmpfs /tmp tmpfs rw\noptee: revision 4.9\nready")
+        expected = [probe.UBOOT_SHA + "  -", probe.VROOT_SHA + "  /dev/dm-0", boot]
+        for i in range(3):
+            values = expected.copy()
+            values[i] = "changed"
+            with patch.object(probe, "board", side_effect=[info, "\n".join(values)]), \
+                    patch.object(probe, "probe_archive") as archive:
+                with self.assertRaisesRegex(ValueError, "Unexpected boot partition"):
+                    probe.run_test()
+                archive.assert_not_called()
+
+    def test_exact_staged_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe, "ROOT", Path(tmp)), \
+                patch.object(probe, "diagnostic_client", return_value=b"probe"), \
+                patch.dict(probe.PINS, {k: sha256(k.encode()).hexdigest() for k in probe.PINS}):
+            folder = Path(tmp) / "output/dice-firmware-abc"
+            for k in probe.PINS:
+                (folder / k).parent.mkdir(parents=True, exist_ok=True)
+                (folder / k).write_bytes(k.encode())
+            selected, data = probe.probe_archive()
+            self.assertEqual(selected, folder)
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                self.assertEqual(archive.getnames(), list(probe.FILES))
+                self.assertEqual(archive.extractfile("probe").read(), b"probe")
+                self.assertEqual(archive.extractfile(probe.TA).read(), probe.TA.encode())
+            ta = folder / probe.TA
+            ta.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Unexpected probe artifact"):
+                probe.probe_archive()
+            ta.rename(folder / "other")
+            ta.symlink_to(folder / "other")
+            with self.assertRaisesRegex(ValueError, "Invalid probe input"):
+                probe.probe_archive()
 
     def test_unverified_vendor_fails_before_staging(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(probe, "ROOT", Path(tmp)):

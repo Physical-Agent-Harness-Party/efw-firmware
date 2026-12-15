@@ -122,16 +122,59 @@ def board(script):
                                    input=b"", timeout=90).decode().strip()
 
 
-def require_validated_port():
-    # The shipping Rockchip image has a different TA root and memory map.
-    raise ValueError("Hardware probe blocked: upstream BL32 port not validated for this board")
+# Reviewed together from the signed read-only OTP boot test in dice/README.md.
+# Rebuilding changes the TA signing root. Never select a new build by recency.
+UBOOT_SHA = "5c27e0ac5e2e771170338843343be1659a1be87c36a3aec733e70447d66f0da3"
+VROOT_SHA = "0ee99ee7d3aad0729dabbdb3e8d7fcbadf14f91a66eab3280557668edc0be8d5"
+PINS = {
+    "probe": "94905da99d462ef459b9f7a767d09f3bf54d41bc79776b80f332311057e54494",
+    "tee-raw.bin": "550c77e18a6fb5b2623a2b9737a27d13144ce3b0b0488877eb4db92ef3ae9794",
+    "supplicant": "8a357d157e69444cfc20c122cc0bf4c8de0a4e5e0ba6f48d0f76fdac9dbd4493",
+    TA: "2dc52510c56aad54e5b905e6f86a209313f4a95cd3145c7e51091e55edc6f337",
+}
+
+
+def diagnostic_client():
+    # Recompile the normal-world client without regenerating the TA signing key.
+    with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as work:
+        subprocess.run(["docker", "run", "--rm", "--pull=never", "--network", "none",
+                        "--user", f"{os.getuid()}:{os.getgid()}",
+                        "-v", f"{ROOT}/sdk:/work/sdk:ro", "-v", f"{ROOT}/cache:/work/cache:ro",
+                        "-v", f"{ROOT}/dice:/probe:ro", "-v", f"{work}:/work/tmp",
+                        "-e", "TMPDIR=/work/tmp", IMAGE, "/bin/bash", "/probe/build-client.sh",
+                        "/work/tmp", "client-only"], check=True)
+        return (Path(work) / "probe").read_bytes()
+
+
+def probe_archive():
+    output = ROOT / "output"
+    check(output.resolve() == output, "Invalid output directory")
+    candidates = []
+    for folder in output.glob("dice-firmware-*"):
+        path = folder / "tee-raw.bin"
+        if (path.resolve() == path and path.is_file() and
+                sha256(path.read_bytes()).hexdigest() == PINS["tee-raw.bin"]):
+            candidates.append(folder)
+    check(len(candidates) == 1, "Need exactly one verified read-only lab build")
+    folder, = candidates
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for member in FILES:
+            if member == "probe":
+                data = diagnostic_client()
+            else:
+                path = folder / member
+                check(path.resolve() == path and path.is_file(), "Invalid probe input")
+                data = path.read_bytes()
+            check(sha256(data).hexdigest() == PINS[member], "Unexpected probe artifact " + member)
+            entry = tarfile.TarInfo(member)
+            entry.size = len(data)
+            entry.mode = 0o600 if member == TA else 0o700
+            tar.addfile(entry, io.BytesIO(data))
+    return folder, buf.getvalue()
 
 
 def run_test():
-    output = ROOT / "output"
-    name = (output / ".dice-latest").read_text()
-    check(re.fullmatch("dice-probe-[a-z0-9_]+", name), "Invalid probe directory")
-    folder = output / name
     info = board("""cat /proc/device-tree/model
 echo
 uname -r
@@ -143,18 +186,17 @@ test -c /dev/tee0 && test -c /dev/teepriv0
 if pidof tee-supplicant || pidof supplicant; then exit 1; fi
 echo ready""").replace("\0", "").splitlines()
     check(len(info) == 7 and info[:3] == ["ATK-DLRK3588 Board", "6.1.141", "vroot"]
-          and info[-1] == "ready" and "3.13 (1e844e4c)" in info[-2], "Unexpected target or runtime")
+          and info[-1] == "ready" and info[-2].endswith("optee: revision 4.9")
+          and "noexec" not in info[4], "Unexpected target or upstream BL32 port")
     boot = info[3]
     check(re.fullmatch("[0-9a-f-]{36}", boot), "Invalid boot ID")
-    require_validated_port()
+    hashes = board("""head -c 4194304 /dev/block/by-name/uboot | sha256sum
+sha256sum /dev/dm-0
+cat /proc/sys/kernel/random/boot_id""").splitlines()
+    check(hashes == [UBOOT_SHA + "  -", VROOT_SHA + "  /dev/dm-0", boot],
+          "Unexpected boot partition, mapped root or boot ID")
+    folder, data = probe_archive()
     print(f"Board {SERIAL}, Linux {info[1]}, boot {boot}", flush=True)
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for member in FILES:
-            path = folder / member
-            check(path.resolve() == path and path.is_file(), "Invalid probe input")
-            tar.add(path, arcname=member)
-    data = buf.getvalue()
     directory = "/tmp/efw-probe-" + secrets.token_hex(10)
     challenges = [(c, secrets.token_bytes(32)) for c in "ABAB"]
     calls = "\n".join(f"timeout 10 ./probe {c} {nonce.hex()}" for c, nonce in challenges)
@@ -163,7 +205,8 @@ echo ready""").replace("\0", "").splitlines()
     try:
         subprocess.run(["ssh", "-T", "workstation", adb], input=base64.encodebytes(data),
                        check=True, timeout=120)
-        result = board(f"""cd {directory}
+        result = board(f"""test "$(cat /proc/sys/kernel/random/boot_id)" = "{boot}"
+cd {directory}
 echo '{sha256(data).hexdigest()}  probe.tgz' | sha256sum -c - >/dev/null
 tar xzf probe.tgz
 ulimit -c 0
@@ -180,7 +223,7 @@ cat /proc/sys/kernel/random/boot_id""").splitlines()
     keys = verify_run(challenges, result[:4])
     # Results are public verification metadata only.
     report = dict(serial=SERIAL, kernel=info[1], tee=info[-2], boot=boot,
-                  ta_sha256=sha256((folder / TA).read_bytes()).hexdigest(), spki_sha256=keys)
+                  ta_sha256=PINS[TA], spki_sha256=keys)
     print(json.dumps(report, indent=2))
     baseline = folder / "first.json"
     if baseline.exists():
@@ -193,6 +236,10 @@ cat /proc/sys/kernel/random/boot_id""").splitlines()
 
 def verify_run(challenges, result):
     check(len(result) == len(challenges) == 4, "Incomplete probe")
+    if "TA_NO_DATA" in result:
+        check(result == ["TA_NO_DATA"] * 4, "Inconsistent TA derivation results")
+        raise ValueError("Four TA sessions passed the control command but returned TEE_ERROR_NO_DATA "
+                         "on proof requests. HUK derivation unavailable on this read-only build.")
     keys = {}
     for (c, nonce), raw in zip(challenges, result):
         reply = bytes.fromhex(raw)
