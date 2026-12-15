@@ -18,12 +18,16 @@ trap 'rm -rf -- "$keydir"' EXIT
 openssl genrsa -out "$keydir/ta.pem" 2048
 openssl rsa -in "$keydir/ta.pem" -pubout -out "$keydir/public.pem"
 make -s -j8 TA_PUBLIC_KEY="$keydir/public.pem" PLATFORM=rockchip-rk3588 CROSS_COMPILE64="$cross" CFG_ARM64_core=y \
+    CFG_TZDRAM_START=0x08400000 CFG_TZDRAM_SIZE=0x00e00000 \
+    CFG_SHMEM_START=0x09200000 CFG_SHMEM_SIZE=0x00200000 \
     CFG_USER_TA_TARGETS=ta_arm64 CFG_RK_SECURE_BOOT=n CFG_RPMB_FS=n \
     CFG_RPMB_ANNOUNCE_PROBE_CAP=n CFG_RPMB_WRITE_KEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_REE_FS=n \
     CFG_SYSTEM_PTA=y O="$work/bl32"
 "${cross}nm" "$work/bl32/core/tee.elf" >"$work/symbols"
 "${cross}objdump" -d --disassemble=rockchip_otp_write_secure "$work/bl32/core/tee.elf" >"$out/otp-policy.asm"
-python3 /probe/check.py "$work/bl32/conf.mk" "$work/symbols" "$work/bl32/core/tee.map"
+LC_ALL=C "${cross}readelf" -lW "$work/bl32/core/tee.elf" >"$out/segments.txt"
+python3 /probe/check.py "$work/bl32/conf.mk" "$work/symbols" "$work/bl32/core/tee.map" \
+    "$out/segments.txt" "$work/bl32/core/tee-raw.bin"
 cp "$work/bl32/core/tee-raw.bin" "$work/bl32/conf.mk" "$out/"
 cp -r /probe/ta "$work/"
 make -C "$work/ta" TA_SIGN_KEY="$keydir/ta.pem" O="$work/obj" CROSS_COMPILE="$cross" \

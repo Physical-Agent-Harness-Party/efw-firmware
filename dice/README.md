@@ -8,7 +8,7 @@ generates a temporary TA signing key in container RAM. Keep the matching
 TA and BL32 together. Rebuilding creates a different TA signing identity.
 
 The ignored `output/dice-probe-*/` contains `tee-raw.bin`, `conf.mk`,
-`otp-policy.asm`, `optee_armtz/`, `probe` and `supplicant`. None is
+`segments.txt`, `otp-policy.asm`, `optee_armtz/`, `probe` and `supplicant`. None is
 automatically included in profile 06 or the signing handoff. Building does
 not invoke any device command.
 
@@ -35,11 +35,15 @@ other firmware still require separate review before board integration.
 
 `./efw dice probe-test` checks the current vendor target read-only and
 stops before upload. This is an offline BL32 artifact, **not a flashable
-replacement**. The upstream defaults use 0x30000000 for 32 MiB of secure
-RAM and 0x32000000 for 4 MiB of shared memory. The vendor FIT loader
-and our offline verifier expect BL32 at 0x08400000. Before booting, reconcile
-the linked address, BL31 interface, DDR protection, Linux reservations,
-shared memory and signed FIT layout. Verify the OTP field mapping against
+replacement**. The recorded UART log reports a 16 MiB gap between
+Linux RAM banks at 0x08400000–0x09400000 and a 2/12/2 MiB core, TA and
+shared memory split. The lab build uses the FIT load address 0x08400000,
+14 MiB of secure RAM and 2 MiB of shared memory starting at 0x09200000.
+The build checks the ELF entry, load segments including zero-fill, and
+the raw image size against the gzip staging address 0x08600000. These are
+candidate addresses. Confirm BL31 entry conventions, actual DDR protection,
+Linux reservations, shared memory placement and signed FIT before boot.
+Verify the OTP field mapping against
 the board revision. The vendor security settings must remain unchanged.
 
 The 2026-12-15 inventory of serial 49bb4dccb88f6d4d showed ATK-DLRK3588,

@@ -78,3 +78,19 @@ class UpstreamPolicy(unittest.TestCase):
                 validate(config, symbols, linked + " " + obj)
         with self.assertRaises(ValueError):
             validate(config, symbols.replace(" T ", " W "), linked)
+
+    def test_load_bounds(self):
+        from dice.check import validate_layout
+        headers = """Entry point 0x8400000
+ LOAD 0x010000 0x8400000 0x8400000 0x74000 0x9b000 RWE 0x10000
+ LOAD 0x090000 0x8600000 0x8600000 0x05000 0x05000 RW 0x10000"""
+        validate_layout(headers, 0x200000)
+        for size in (0, 0x200001):
+            with self.assertRaises(ValueError):
+                validate_layout(headers, size)
+        for bad in ("", headers.replace("RWE", "RW"),
+                    headers.replace("0x8400000", "0x30000000", 1),
+                    headers.replace("0x8600000", "0x9200000"),
+                    headers.replace("0x05000 RW", "0xc00001 RW")):
+            with self.assertRaises(ValueError):
+                validate_layout(bad, 0x76000)

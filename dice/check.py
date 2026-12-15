@@ -3,6 +3,12 @@ from pathlib import Path
 import sys
 
 EXPECTED = {
+    "CFG_TZDRAM_START": "0x08400000",
+    "CFG_TZDRAM_SIZE": "0x00e00000",
+    "CFG_SHMEM_START": "0x09200000",
+    "CFG_SHMEM_SIZE": "0x00200000",
+    "CFG_CORE_RESERVED_SHM": "y",
+    "CFG_CORE_DYN_SHM": "y",
     "CFG_ARM64_core": "y",
     "CFG_SYSTEM_PTA": "y",
     "CFG_ROCKCHIP_OTP": "y",
@@ -31,6 +37,29 @@ def validate(config, symbols, link_map):
         raise ValueError("Wrong SoC")
 
 
+def validate_layout(headers, raw_size):
+    # SPL stages gzip input 2 MiB above the destination.
+    start, scratch, shared = 0x08400000, 0x08600000, 0x09200000
+    if not 0 < raw_size <= scratch - start:
+        raise ValueError("Unsafe BL32 decompression size")
+    entries = []
+    executable = False
+    for line in headers.splitlines():
+        fields = line.split()
+        if fields[:2] == ["Entry", "point"]:
+            entries.append(int(fields[2], 16))
+        if fields[:1] != ["LOAD"]:
+            continue
+        virt, phys, size, mem = (int(v, 16) for v in fields[2:6])
+        if virt != phys or phys < start or size > mem or phys + mem > shared:
+            raise ValueError("BL32 segment outside secure RAM")
+        if phys == start and size and "E" in "".join(fields[6:-1]):
+            executable = True
+    if entries != [start] or not executable:
+        raise ValueError("Unexpected BL32 entry")
+
+
 if __name__ == "__main__":
-    validate(*(Path(name).read_text() for name in sys.argv[1:]))
+    validate(*(Path(name).read_text() for name in sys.argv[1:4]))
+    validate_layout(Path(sys.argv[4]).read_text(), Path(sys.argv[5]).stat().st_size)
     print("BL32 configuration and link checks passed")

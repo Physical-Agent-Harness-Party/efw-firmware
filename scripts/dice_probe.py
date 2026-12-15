@@ -60,7 +60,7 @@ def build():
                         "-v", f"{src}:/probe:ro", "-v", f"{work}:/work/tmp",
                         "-e", "TMPDIR=/work/tmp", IMAGE, "/probe/build.sh", "/work/tmp/out"], check=True)
         dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
-        for name in (*FILES, "tee-raw.bin", "conf.mk", "otp-policy.asm"):
+        for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy.asm"):
             path = dest / name
             path.parent.mkdir(exist_ok=True)
             shutil.copy(Path(work) / "out" / name, path)
