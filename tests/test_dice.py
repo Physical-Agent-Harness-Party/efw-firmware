@@ -1,0 +1,64 @@
+"""Exercise the wire protocol with ephemeral software fixtures only."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import dice_probe as probe
+
+
+def openssl(*args, data=b""):
+    return subprocess.check_output(["openssl", *args], input=data)
+
+
+def sign(key, context, nonce):
+    public = openssl("pkey", "-in", key, "-pubout", "-outform", "DER")[-65:]
+    message = b"efw/lab/probe/v1/" + context.encode() + b"\0" + nonce
+    sig = openssl("dgst", "-sha256", "-sign", key, data=message)
+    size = sig[3]
+    r = int.from_bytes(sig[4:4+size], "big")
+    s = int.from_bytes(sig[6+size:], "big")
+    return public + r.to_bytes(32, "big") + s.to_bytes(32, "big")
+
+
+class ProbeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.keys = {}
+        for c in "AB":
+            key = Path(tmp.name) / c
+            openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", key)
+            self.keys[c] = key
+        self.challenges = [(c, os.urandom(32)) for c in "ABAB"]
+
+    def responses(self, choices):
+        return [sign(self.keys[k], c, nonce).hex()
+                for k, (c, nonce) in zip(choices, self.challenges)]
+
+    def test_verified_contexts_and_negatives(self):
+        result = self.responses("ABAB")
+        keys = probe.verify_run(self.challenges, result)
+        self.assertNotEqual(keys["A"], keys["B"])
+        for choices, reason in [("AAAA", "share"), ("ABBB", "Unstable")]:
+            with self.assertRaisesRegex(ValueError, reason):
+                probe.verify_run(self.challenges, self.responses(choices))
+        for damaged in [result[1], result[2], "04"]:
+            with self.assertRaises(ValueError):
+                probe.verify_run(self.challenges, [damaged, *result[1:]])
+
+    def test_unverified_vendor_fails_before_staging(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe, "ROOT", Path(tmp)):
+            out = Path(tmp) / "output"
+            out.mkdir()
+            (out / ".dice-latest").write_text("dice-probe-fixture")
+            info = ("ATK-DLRK3588 Board\n6.1.141\nvroot\n" + "0"*36 +
+                    "\ntmpfs /tmp tmpfs rw\noptee: revision 3.13 (1e844e4c)\nready")
+            with patch.object(probe, "board", return_value=info) as board:
+                with self.assertRaisesRegex(ValueError, "first-use OTP"):
+                    probe.run_test()
+                board.assert_called_once()

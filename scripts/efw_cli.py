@@ -14,6 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "generation"))
+sys.path.insert(0, str(ROOT / "scripts"))
 from handoff import INPUTS, TOOLS, manifest
 from stock import digest, require
 
@@ -239,7 +240,13 @@ def main(argv=None):
     delta = commands.add_parser("export", help="preview or write SDK source changes for Git")
     delta.add_argument("--include", action="append", default=[])
     delta.add_argument("--write", action="store_true")
+    dice = commands.add_parser("dice", help="lab-only vendor TEE evaluation")
+    dice.add_argument("action", choices=("probe-build", "probe-test"))
     args = cli.parse_args(argv)
+    if args.command == "dice":
+        import dice_probe
+        require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR")
+        return dice_probe.build() if args.action == "probe-build" else dice_probe.run_test()
     if args.command in ("setup", "build", "sign"):
         require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR to an existing directory")
     {"setup": setup, "build": build, "sign": signing, "verify": signing,
