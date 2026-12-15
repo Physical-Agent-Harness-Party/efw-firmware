@@ -99,42 +99,49 @@ def mutual_tls(ca="root.pem", chain=True):
             assert not negative and reply == b"authenticated\n"
 
 
-print(run("version").decode().strip(), flush=True)
-issue("root", None, "ca")
-issue("other", None, "ca")
-issue("issuer", "root", "ca")
-issue("server", "root", "serverAuth")
-issue("tls", "issuer", "clientAuth")
-issue("challenge", "issuer", "codeSigning")
-for role in ("challenge", "tls"):
-    for part, label in (("leaf", role), ("intermediates", "issuer")):
-        exported = subprocess.check_output(["./certs", role, part])
-        assert ssl.PEM_cert_to_DER_cert(exported.decode()) == Path(label + ".der").read_bytes()
-        Path(part + ".pem").write_bytes(exported)
-issuer = Path("issuer.der").read_bytes()
-for bad in (issuer[:-1], b"\x30\x80\x00\x00", b"\x30\x82\x00", issuer + b"x"):
-    Path("issuer.der").write_bytes(bad)
-    result = subprocess.run(["./certs", "tls", "leaf"], capture_output=True)
+def exercise(module):
+    global conf
+    conf = config(module)
+    assert b"pkcs11" in run("list", "-providers", config=conf)
+    message = os.urandom(32)
+    sign = ("dgst", "-sha256", "-sign", uri("challenge"))
+    if module == "fixture":
+        run(*sign, data=message, config=config("absent"), fail=True)
+    run("dgst", "-sha256", "-sign", uri("issuer"), data=message, config=conf, fail=True)
+    Path("proof").write_bytes(run(*sign, data=message, config=conf))
+    for name, data in (("challenge", message), ("tls", message), ("challenge", message + b"!")):
+        run("dgst", "-sha256", "-verify", name + ".pub", "-signature", "proof",
+            data=data, fail=name != "challenge" or data != message)
+    print("PASS OpenSSL challenge signature, wrong role and altered challenge", flush=True)
+    mutual_tls()
+    mutual_tls(chain=False)
+    mutual_tls(ca="other.pem")
+    run("s_client", "-connect", "127.0.0.1:1", "-cert", "leaf.pem", "-key", uri("challenge"),
+        config=conf, fail=True, error=b"key values mismatch")
+    print("PASS TLS 1.3 mutual authentication, peer leaf, application data and chain failures")
+
+
+if __name__ == "__main__":
+    print(run("version").decode().strip(), flush=True)
+    issue("root", None, "ca")
+    issue("other", None, "ca")
+    issue("issuer", "root", "ca")
+    issue("server", "root", "serverAuth")
+    issue("tls", "issuer", "clientAuth")
+    issue("challenge", "issuer", "codeSigning")
+    for role in ("challenge", "tls"):
+        for part, label in (("leaf", role), ("intermediates", "issuer")):
+            exported = subprocess.check_output(["./certs", role, part])
+            assert ssl.PEM_cert_to_DER_cert(exported.decode()) == Path(label + ".der").read_bytes()
+            Path(part + ".pem").write_bytes(exported)
+    issuer = Path("issuer.der").read_bytes()
+    for bad in (issuer[:-1], b"\x30\x80\x00\x00", b"\x30\x82\x00", issuer + b"x"):
+        Path("issuer.der").write_bytes(bad)
+        result = subprocess.run(["./certs", "tls", "leaf"], capture_output=True)
+        assert result.returncode == 1 and not result.stdout
+    Path("issuer.der").write_bytes(issuer)
+    result = subprocess.run(["./absent-certs", "tls", "leaf"], capture_output=True)
     assert result.returncode == 1 and not result.stdout
-Path("issuer.der").write_bytes(issuer)
-result = subprocess.run(["./absent-certs", "tls", "leaf"], capture_output=True)
-assert result.returncode == 1 and not result.stdout
-print("PASS certificate export, malformed chain rejection and missing TA", flush=True)
-subprocess.run(["./check"], check=True, timeout=10)
-conf = config("fixture")
-assert b"pkcs11" in run("list", "-providers", config=conf)
-message = os.urandom(32)
-sign = ("dgst", "-sha256", "-sign", uri("challenge"))
-run(*sign, data=message, config=config("absent"), fail=True)
-run("dgst", "-sha256", "-sign", uri("issuer"), data=message, config=conf, fail=True)
-Path("proof").write_bytes(run(*sign, data=message, config=conf))
-for name, data in (("challenge", message), ("tls", message), ("challenge", message + b"!")):
-    run("dgst", "-sha256", "-verify", name + ".pub", "-signature", "proof",
-        data=data, fail=name != "challenge" or data != message)
-print("PASS OpenSSL challenge signature, wrong role, altered challenge and absent TA", flush=True)
-mutual_tls()
-mutual_tls(chain=False)
-mutual_tls(ca="other.pem")
-run("s_client", "-connect", "127.0.0.1:1", "-cert", "leaf.pem", "-key", uri("challenge"),
-    config=conf, fail=True, error=b"key values mismatch")
-print("PASS TLS 1.3 mutual authentication, peer leaf, application data and chain failures")
+    print("PASS certificate export, malformed chain rejection and missing TA", flush=True)
+    subprocess.run(["./check"], check=True, timeout=10)
+    exercise("fixture")

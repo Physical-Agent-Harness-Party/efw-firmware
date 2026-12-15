@@ -319,6 +319,76 @@ The client checks framing. The relying party validates X.509 trust.
 
 SIGN_DIGEST takes the expected leaf fingerprint and SHA-256 digest as two
 32-byte input buffers and returns a 64-byte big-endian ECDSA r and s pair.
-The future TA must recheck authorization and the fingerprint on each call.
-It must deny signing on missing HUK, untrusted boot or invalid enrollment.
+The offline TA denies both commands. Enabling it requires HUK provenance,
+authenticated boot and verified enrollment. The identity core checks the
+expected fingerprint on each signature request.
 Neither command permits exporting private keys, CDIs or issuer handles.
+
+## Open-DICE identity test
+
+Run `./efw dice identity-test` after setup. This builds the shared identity
+core against the [pinned Open-DICE source](https://github.com/google/open-dice/tree/80f45039f6a788fb979f8fb9791119bf390308d2)
+and the mbedTLS source shipped with OP-TEE 4.11. It runs offline tests in
+container RAM and cross-compiles an ARM64 TA. It never contacts the board.
+
+The two environments have different trust inputs.
+
+* The host test generates a temporary UDS, a profile-shaped measurement
+  record, a firmware owner key and an enrollment CA. It signs a DeviceID
+  CSR, validates attestation evidence and runs the OpenSSL tests with the
+  real Open-DICE-derived keys. This exercises the chain without claiming
+  that the inputs came from a physical device. The allocator uses the host
+  heap and the host P-256 build omits OP-TEE-specific RSA code.
+* The ARM64 build uses the OP-TEE TA devkit, excludes the host inputs and
+  links `identity/authorize.c`. Authorization always fails. The output in
+  `output/dice-identity-*/` includes the signed TA, symbols and disassembly
+  of that decision. Its disposable signing key is destroyed with the
+  container. The TA is not packaged for deployment.
+
+### Identity and evidence format
+
+The core uses a 32-byte UDS as the starting attestation and sealing input
+to `DiceMainFlow`. The P-256 DeviceID derives from the initial attestation
+input. Its certificate must match the DeviceID public key, the serial-number
+subject and the trusted enrollment root. The enrolled CA may issue one
+additional CA level. The measured issuer derives from the next attestation
+CDI. Versioned HKDF labels separate the two P-256 leaf keys. The sealing
+CDI is cleared along with the attestation CDI and intermediate seeds.
+
+| DICE input | Encoding |
+| --- | --- |
+| Code hash | SHA-512 over ASCII `efw/dice/boot/v1`, a NUL byte and bytes 56–215 of the record |
+| Configuration descriptor | Record bytes 0–55, including SVN and verity fields |
+| Authority hash | SHA-512 of the owner's DER SubjectPublicKeyInfo |
+| Mode and hidden input | Normal mode and 64 zero bytes |
+
+The upstream critical DICE extension stays in a separate attestation
+certificate. A second issuer certificate for the same measured key uses
+a different serial and carries the SHA-256 of the full attestation DER
+as an OCTET STRING under noncritical OID
+`2.25.59581949358681074320932904467845915357.1`. This allows a standard
+TLS verifier to process the chain. A DICE-aware verifier must additionally
+verify the attestation signature, match the issuer public key and evidence
+digest, and enforce the measured inputs. The host test performs these
+checks before starting TLS. TLS chain validation alone cannot enforce them.
+The TLS leaf has clientAuth usage. The challenge leaf uses application OID
+`2.25.59581949358681074320932904467845915357.2`.
+
+The build enables HKDF, HMAC-DRBG and deterministic ECDSA in the temporary
+TA mbedTLS configuration. It supplies independent randomness for certificate
+signing blinding. The core uses the upstream seed-to-P-256 implementation.
+The test checks that separate processes reproduce identical certificates
+for unchanged inputs and that signatures fail on stale leaf fingerprints.
+The lab enrollment CA issues one-day certificates. Issuer and leaf dates
+are fixed for reproducibility. The verifier must check chain validity and
+enrollment policy using a trusted clock.
+
+### Remaining hardware requirements
+
+The deployed measurement record does not contain the owner authority.
+Before enabling the TA, bind the intended signer to the firmware and
+verify its public key in both signing and package verification. Authenticate
+the measurement sender and earlier boot stages, establish the HUK source
+and validate hardware isolation. Provide a trusted enrollment root, a
+verified public enrollment certificate, and an evidence delivery path for
+the verifier. The target must never accept a Linux-supplied UDS.

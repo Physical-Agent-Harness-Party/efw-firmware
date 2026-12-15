@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <tee_internal_api.h>
+#include "core.h"
+
+int identity_random(void *ctx, unsigned char *buf, size_t len)
+{
+    (void)ctx;
+    TEE_GenerateRandom(buf, len);
+    return 0;
+}
+
+TEE_Result TA_CreateEntryPoint(void) { return TEE_SUCCESS; }
+void TA_DestroyEntryPoint(void) {}
+void TA_CloseSessionEntryPoint(void *session) { (void)session; }
+
+TEE_Result TA_OpenSessionEntryPoint(uint32_t types, TEE_Param p[4], void **session)
+{
+    (void)p;
+    (void)session;
+    return types == 0 ? TEE_SUCCESS : TEE_ERROR_BAD_PARAMETERS;
+}
+
+TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t types,
+                                      TEE_Param p[4])
+{
+    (void)session;
+    if (cmd != EFW_GET_IDENTITY && cmd != EFW_SIGN_DIGEST)
+        return TEE_ERROR_NOT_SUPPORTED;
+    int sign = cmd == EFW_SIGN_DIGEST;
+    uint32_t required = sign ?
+        TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_INPUT, TEE_PARAM_TYPE_MEMREF_INPUT,
+                        TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_MEMREF_OUTPUT) :
+        TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_INPUT, TEE_PARAM_TYPE_MEMREF_OUTPUT,
+                        TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE);
+    if (types != required || p[0].value.b ||
+        (p[0].value.a != EFW_TLS && p[0].value.a != EFW_CHALLENGE))
+        return TEE_ERROR_BAD_PARAMETERS;
+    TEE_Param *dest = &p[sign ? 3 : 1];
+    size_t capacity = dest->memref.size;
+    dest->memref.size = 0;
+    uint8_t fp[32], digest[32];
+    if (sign) {
+        if (p[1].memref.size != 32 || p[2].memref.size != 32 ||
+            !p[1].memref.buffer || !p[2].memref.buffer)
+            return TEE_ERROR_BAD_PARAMETERS;
+        memcpy(fp, p[1].memref.buffer, 32);
+        memcpy(digest, p[2].memref.buffer, 32);
+    }
+    TEE_Result rc = TEE_ERROR_ACCESS_DENIED;
+    struct inputs in = {0};
+    struct result *out = NULL;
+    if (!authorize_identity(&in))
+        goto done;
+    out = TEE_Malloc(sizeof(*out), 0);
+    if (!out) {
+        rc = TEE_ERROR_OUT_OF_MEMORY;
+        goto done;
+    }
+    if (!identity_run(&in, p[0].value.a, out, sign ? fp : NULL, sign ? digest : NULL))
+        goto done;
+    size_t n = sign ? sizeof(out->signature) : out->size;
+    if (capacity < n || !dest->memref.buffer) {
+        dest->memref.size = n;
+        rc = TEE_ERROR_SHORT_BUFFER;
+        goto done;
+    }
+    memcpy(dest->memref.buffer, sign ? (void *)out->signature : (void *)&out->id, n);
+    dest->memref.size = n;
+    rc = TEE_SUCCESS;
+done:
+    DiceClearMemory(NULL, sizeof(in), &in);
+    if (out) {
+        DiceClearMemory(NULL, sizeof(*out), out);
+        TEE_Free(out);
+    }
+    return rc;
+}
