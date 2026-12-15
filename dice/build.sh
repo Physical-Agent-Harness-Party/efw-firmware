@@ -11,7 +11,14 @@ echo "745d166b6ac45e862c4a179c613d73a0b7c81270cb175dcbdfee6ae711515a56  $os" | s
 mkdir "$work/os"
 tar xzf "$os" --strip-components=1 -C "$work/os"
 cd "$work/os"
-python3 /probe/upstream.py
+policy=$2
+options=()
+symbol=rockchip_otp_write_secure
+if [[ $policy == readonly ]]; then
+    options=(CFG_CORE_DYN_SHM=n CFG_EXTERNAL_DT=n)
+    symbol=tee_otp_get_hw_unique_key
+fi
+python3 /probe/upstream.py "$policy"
 # Per-build lab signing identity. Only the public component enters BL32.
 keydir=$(mktemp -d /dev/shm/ta.XXXXXXXX)
 trap 'rm -rf -- "$keydir"' EXIT
@@ -22,12 +29,13 @@ make -s -j8 TA_PUBLIC_KEY="$keydir/public.pem" PLATFORM=rockchip-rk3588 CROSS_CO
     CFG_SHMEM_START=0x09200000 CFG_SHMEM_SIZE=0x00200000 \
     CFG_USER_TA_TARGETS=ta_arm64 CFG_RK_SECURE_BOOT=n CFG_RPMB_FS=n \
     CFG_RPMB_ANNOUNCE_PROBE_CAP=n CFG_RPMB_WRITE_KEY=n CFG_REE_FS_INTEGRITY_RPMB=n CFG_REE_FS=n \
-    CFG_SYSTEM_PTA=y O="$work/bl32"
+    CFG_SYSTEM_PTA=y "${options[@]}" O="$work/bl32"
 "${cross}nm" "$work/bl32/core/tee.elf" >"$work/symbols"
-"${cross}objdump" -d --disassemble=rockchip_otp_write_secure "$work/bl32/core/tee.elf" >"$out/otp-policy.asm"
+"${cross}objdump" -d --disassemble="$symbol" "$work/bl32/core/tee.elf" >"$out/otp-policy.asm"
 LC_ALL=C "${cross}readelf" -lW "$work/bl32/core/tee.elf" >"$out/segments.txt"
 python3 /probe/check.py "$work/bl32/conf.mk" "$work/symbols" "$work/bl32/core/tee.map" \
-    "$out/segments.txt" "$work/bl32/core/tee-raw.bin"
+    "$out/segments.txt" "$work/bl32/core/tee-raw.bin" "$policy"
+printf '%s\n' "$policy" >"$out/otp-policy"
 cp "$work/bl32/core/tee-raw.bin" "$work/bl32/conf.mk" "$out/"
 cp -r /probe/ta "$work/"
 make -C "$work/ta" TA_SIGN_KEY="$keydir/ta.pem" O="$work/obj" CROSS_COMPILE="$cross" \

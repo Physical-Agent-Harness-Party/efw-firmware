@@ -22,12 +22,24 @@ EXPECTED = {
 }
 
 
-def validate(config, symbols, link_map):
+def validate(config, symbols, link_map, policy="huk-only"):
+    expected_options = EXPECTED.copy()
+    required = ["tee_otp_get_hw_unique_key"]
+    if policy == "readonly":
+        expected_options.update(CFG_CORE_DYN_SHM="n", CFG_EXTERNAL_DT="n")
+        required.append("rockchip_otp_read_secure")
+        for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk"):
+            if name in symbols or name in link_map:
+                raise ValueError("Unexpected OTP provisioning code " + name)
+    elif policy == "huk-only":
+        required.append("rockchip_otp_write_secure")
+    else:
+        raise ValueError("Unknown OTP policy")
     values = dict(line.split("=", 1) for line in config.splitlines() if "=" in line)
-    for key, expected in EXPECTED.items():
+    for key, expected in expected_options.items():
         if values.get(key) != expected:
             raise ValueError(f"Unexpected BL32 option {key}")
-    for name in ("tee_otp_get_hw_unique_key", "rockchip_otp_write_secure"):
+    for name in required:
         if not any(line.endswith(" T " + name) for line in symbols.splitlines()):
             raise ValueError("Missing strong symbol " + name)
     if any(name in symbols.lower() or name in link_map.lower()
@@ -60,6 +72,6 @@ def validate_layout(headers, raw_size):
 
 
 if __name__ == "__main__":
-    validate(*(Path(name).read_text() for name in sys.argv[1:4]))
+    validate(*(Path(name).read_text() for name in sys.argv[1:4]), policy=sys.argv[6])
     validate_layout(Path(sys.argv[4]).read_text(), Path(sys.argv[5]).stat().st_size)
     print("BL32 configuration and link checks passed")

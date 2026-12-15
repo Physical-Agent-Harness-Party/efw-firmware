@@ -79,6 +79,25 @@ class UpstreamPolicy(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(config, symbols.replace(" T ", " W "), linked)
 
+    def test_readonly_boot_policy(self):
+        from dice.check import EXPECTED, validate
+        opts = dict(EXPECTED, CFG_CORE_DYN_SHM="n", CFG_EXTERNAL_DT="n")
+        config = "\n".join(k + "=" + v for k, v in opts.items())
+        symbols = "00 T tee_otp_get_hw_unique_key\n01 T rockchip_otp_read_secure"
+        linked = "platform_rk3588.o"
+        validate(config, symbols, linked, "readonly")
+        for name in ("rockchip_otp_write_secure", "persist_huk", "generate_huk"):
+            with self.assertRaisesRegex(ValueError, "provisioning"):
+                validate(config, symbols + "\n02 T " + name, linked, "readonly")
+            with self.assertRaisesRegex(ValueError, "provisioning"):
+                validate(config, symbols, linked + " " + name, "readonly")
+        for option in ("CFG_CORE_DYN_SHM", "CFG_EXTERNAL_DT", "CFG_RK_SECURE_BOOT",
+                       "CFG_RPMB_FS", "CFG_RPMB_WRITE_KEY"):
+            with self.assertRaises(ValueError):
+                validate(config + "\n" + option + "=y", symbols, linked, "readonly")
+        with self.assertRaises(ValueError):
+            validate(config, symbols, linked, "unexpected")
+
     def test_load_bounds(self):
         from dice.check import validate_layout
         headers = """Entry point 0x8400000

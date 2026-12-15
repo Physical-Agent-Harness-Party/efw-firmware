@@ -196,7 +196,7 @@ def dice_firmware(args):
         (bundle / "SHA256SUMS").unlink()
         manifest(bundle)
         bundle.rename(dest / "owner")
-    print("Offline lab bundle only. First boot may permanently provision HUK. Do not flash.")
+    print("Lab firmware for boot testing only. BL32 OTP provisioning is disabled.")
     print(f"Lab bundle: {dest / 'owner'}\nLab manifest SHA256: {digest(dest / 'owner/SHA256SUMS')}")
 
 

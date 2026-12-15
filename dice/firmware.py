@@ -10,6 +10,8 @@ VENDOR = "76eeb0b48d3dbbbbac7988355de4d07a6d0bc71fbbe880333fffba9afb7b7e6b"
 
 
 def replace(base, pin, work):
+    owner.require((work / "otp-policy").read_text() == "readonly\n",
+                  "Lab firmware requires read-only OTP")
     owner.settings(base, pin)
     blobs = owner.unpack_fit(base / "inputs/uboot.itb", owner.FIRM, scratch=work)
     owner.require(owner.sha(gzip.decompress(blobs["optee"])).hex() == VENDOR,

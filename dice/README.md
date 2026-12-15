@@ -8,11 +8,11 @@ generates a temporary TA signing key in container RAM. Keep the matching
 TA and BL32 together. Rebuilding creates a different TA signing identity.
 
 The ignored `output/dice-probe-*/` contains `tee-raw.bin`, `conf.mk`,
-`segments.txt`, `otp-policy.asm`, `optee_armtz/`, `probe` and `supplicant`. None is
+`segments.txt`, `otp-policy`, `otp-policy.asm`, `optee_armtz/`, `probe` and `supplicant`. None is
 automatically included in profile 06 or the signing handoff. Building does
 not invoke any device command.
 
-## Offline firmware integration
+## Read-only OTP boot test
 
 After a normal `./efw build`, run `./efw dice firmware`. To use a specific
 trusted profile 06 build, pass `--bundle PATH --manifest-sha256 SHA256`.
@@ -32,7 +32,16 @@ For offline testing only, use those two printed values with the usual
 ./efw verify --bundle "$LAB" --manifest-sha256 "$PIN" --cert owner.crt --image "$OUT/update.img"
 ```
 
-Do not flash this image. It retains the existing SPL, BL31, recovery and
+Only use a verified, signed image built with the `readonly` policy for
+initial board testing. This build removes the Rockchip OTP writer and HUK
+generation code. An empty HUK returns an error. The build checks the link
+map and symbols and saves disassembly of the HUK getter. It disables
+external DT parsing and dynamic shared memory to avoid relying on an
+unconfirmed BL31 device tree argument. Linux can use reserved shared memory.
+Check the board serial, UART and recovery image before entering Loader.
+A failure before U-Boot may require physical Maskrom recovery.
+
+The boot-test image retains the existing SPL, BL31, recovery and
 Linux payloads. The matching probe and TA stay beside the lab bundle in
 `output/dice-firmware-*/`. See `boot/build.log` and `boot/uboot.asm` there.
 The lab build uses the existing U-Boot output tree. Both lab and regular
@@ -48,9 +57,9 @@ establish hardware DDR protection or authenticate the running BL32.
 
 This exercises packaging and signatures only. No DICE identity is issued.
 
-## Irreversible first-use behavior
+## Standalone probe only — irreversible first-use behavior
 
-Running this BL32 can permanently provision an empty HUK field, including
+Running the separate `probe-build` BL32 can permanently provision an empty HUK field, including
 during initialization before a test command. The upstream RK3588 code
 uses a random 128-bit HUK if all four HUK words are blank. It reuses a
 nonblank value. Do not assume a partially programmed field is valid.
@@ -58,13 +67,13 @@ The development build carries no simulated seed. The upstream HUK path
 differs from the vendor factory Hard HUK API. Neither the previous vendor
 identity nor full Open-DICE UDS entropy is guaranteed.
 
-The lab patch restricts the Rockchip OTP writer to the full HUK field.
+The standalone probe patch restricts the Rockchip OTP writer to the full HUK field.
 Partial, shifted, oversized and all other requests are denied. The
 secure-boot provisioning PTA is omitted, including public-key hash and
 enable programming. RPMB storage, key writing and RPMB capability
 announcement are disabled. The build checks the generated configuration,
 link map and strong HUK symbols, and exports disassembly of the writer.
-These checks cover this lab BL32 only. SPL, U-Boot, BL31, recovery and
+These checks cover the standalone probe BL32 only. SPL, U-Boot, BL31, recovery and
 other firmware still require separate review before board integration.
 
 ## Board status
@@ -79,8 +88,7 @@ The build checks the ELF entry, load segments including zero-fill, and
 the raw image size against the gzip staging address 0x08600000. These are
 candidate addresses. Confirm BL31 entry conventions, actual DDR protection,
 Linux reservations, shared memory placement and signed FIT before boot.
-Verify the OTP field mapping against
-the board revision. The vendor security settings must remain unchanged.
+Verify the OTP field mapping against the board revision before provisioning. The vendor security settings must remain unchanged.
 
 The 2026-12-15 inventory of serial 49bb4dccb88f6d4d showed ATK-DLRK3588,
 Linux 6.1.141, read-only SquashFS vroot, OP-TEE 3.13 (1e844e4c),

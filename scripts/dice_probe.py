@@ -68,14 +68,15 @@ def build(base=None, pin=None):
                    "-e", "TMPDIR=/work/tmp"]
         subprocess.run(runtime + ["-v", f"{ROOT}/sdk:/work/sdk:ro",
                                   "-v", f"{cache}:/work/cache:ro",
-                                  IMAGE, "/probe/build.sh", "/work/tmp/out"], check=True)
+                                  IMAGE, "/probe/build.sh", "/work/tmp/out",
+                                  "readonly" if base is not None else "huk-only"], check=True)
         if base is not None:
             subprocess.run(runtime + ["-v", f"{base}:/base:ro", "-v", f"{boot}:/boot-lab:ro",
                                       "-v", f"{ROOT}/signing/owner.py:/signing/owner.py:ro",
                                       IMAGE, "python3", "-I", "/probe/firmware.py", pin], check=True)
         if base is None:
             dest = Path(tempfile.mkdtemp(prefix="dice-probe-", dir=output))
-        for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy.asm"):
+        for name in (*FILES, "tee-raw.bin", "conf.mk", "segments.txt", "otp-policy", "otp-policy.asm"):
             path = dest / name
             path.parent.mkdir(exist_ok=True)
             shutil.copy(Path(work) / "out" / name, path)
