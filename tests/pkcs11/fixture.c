@@ -1,0 +1,93 @@
+// Test executable and host test module only. No provisioned key material.
+#include <stdio.h>
+#include <string.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/sha.h>
+#include "identity.h"
+
+static const char *name(unsigned role)
+{
+    return role == EFW_TLS ? "tls" : "challenge";
+}
+
+static EVP_PKEY *read_key(OSSL_LIB_CTX *ctx, unsigned role)
+{
+    char path[40];
+    snprintf(path, sizeof(path), "%s.key", name(role));
+    FILE *in = fopen(path, "r");
+    if (!in)
+        return NULL;
+    EVP_PKEY *key = PEM_read_PrivateKey_ex(in, NULL, NULL, NULL, ctx, NULL);
+    fclose(in);
+    return key;
+}
+
+static size_t entry(uint8_t *out, const char *label)
+{
+    char path[40];
+    snprintf(path, sizeof(path), "%s.der", label);
+    FILE *in = fopen(path, "rb");
+    if (!in)
+        return 0;
+    size_t n = fread(out + 2, 1, 4096, in);
+    int ok = feof(in);
+    fclose(in);
+    if (!ok || !n)
+        return 0;
+    out[0] = n >> 8;
+    out[1] = n;
+    return n + 2;
+}
+
+int get_identity(unsigned role, struct identity *id, size_t *size)
+{
+    if (role != EFW_TLS && role != EFW_CHALLENGE)
+        return 0;
+    size_t a = entry(id->chain, name(role));
+    size_t b = entry(id->chain + a, "issuer");
+    if (!a || !b)
+        return 0;
+    OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
+    if (!ctx)
+        return 0;
+    EVP_PKEY *key = read_key(ctx, role);
+    size_t n = 0;
+    int ok = key && EVP_PKEY_get_octet_string_param(key, "pub", id->point, 65, &n) &&
+             n == 65 && EVP_Q_digest(ctx, "SHA256", NULL, id->chain + 2, a - 2,
+                                     id->fingerprint, NULL);
+    EVP_PKEY_free(key);
+    OSSL_LIB_CTX_free(ctx);
+    *size = offsetof(struct identity, chain) + a + b;
+    return ok;
+}
+
+unsigned signatures;
+
+int sign_digest(unsigned role, const uint8_t fingerprint[32],
+                const uint8_t digest[32], uint8_t raw[64])
+{
+    ++signatures;
+    struct identity id;
+    size_t size = 0;
+    if (!get_identity(role, &id, &size) || memcmp(id.fingerprint, fingerprint, 32))
+        return 0;
+    OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
+    if (!ctx)
+        return 0;
+    EVP_PKEY *key = read_key(ctx, role);
+    EVP_PKEY_CTX *sign = key ? EVP_PKEY_CTX_new_from_pkey(ctx, key, NULL) : NULL;
+    unsigned char der[80];
+    const unsigned char *p = der;
+    size_t n = sizeof(der);
+    int ok = sign && EVP_PKEY_sign_init(sign) > 0 &&
+             EVP_PKEY_sign(sign, der, &n, digest, 32) > 0;
+    ECDSA_SIG *sig = ok ? d2i_ECDSA_SIG(NULL, &p, n) : NULL;
+    ok = sig && BN_bn2binpad(ECDSA_SIG_get0_r(sig), raw, 32) == 32 &&
+         BN_bn2binpad(ECDSA_SIG_get0_s(sig), raw + 32, 32) == 32;
+    ECDSA_SIG_free(sig);
+    EVP_PKEY_CTX_free(sign);
+    EVP_PKEY_free(key);
+    OSSL_LIB_CTX_free(ctx);
+    return ok;
+}

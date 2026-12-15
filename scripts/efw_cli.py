@@ -257,6 +257,8 @@ def main(argv=None):
     delta.add_argument("--write", action="store_true")
     dice = commands.add_parser("dice", help="lab-only upstream OP-TEE evaluation")
     actions = dice.add_subparsers(dest="action", required=True)
+    actions.add_parser("pkcs11-build", help="cross-compile the OP-TEE leaf-key module")
+    actions.add_parser("pkcs11-test", help="test OpenSSL signing and mutual TLS in an isolated container")
     actions.add_parser("probe-build")
     probe = actions.add_parser("probe-test")
     probe.add_argument("--measurement-build", action="store_true",
@@ -269,6 +271,9 @@ def main(argv=None):
     if args.command == "dice":
         import dice_probe
         require(os.getenv("TMPDIR") and Path(os.environ["TMPDIR"]).is_dir(), "Set TMPDIR")
+        if args.action in ("pkcs11-build", "pkcs11-test"):
+            import dice_bridge
+            return dice_bridge.run(args.action == "pkcs11-test")
         if args.action == "firmware":
             return dice_firmware(args)
         if args.action == "status-test":

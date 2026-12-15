@@ -187,8 +187,8 @@ hardware isolation and entropy source. The lab SVN provides no rollback
 protection. A signed security version and verifier policy are still needed.
 
 Only after those gates should the lab CA certify a DeviceID, with a measured
-Open-DICE issuer and separate non-CA TLS and challenge keys. The future
-PKCS#11 module will expose leaf handles to OpenSSL. The verifier trusts the
+Open-DICE issuer and separate non-CA TLS and challenge keys. The
+PKCS#11 bridge exposes leaf handles to OpenSSL. The verifier trusts the
 installed SPL and evaluates boot identity only. Linux root may still use
 the live signing service. No production or hardware-binding claim is made.
 
@@ -233,3 +233,92 @@ On this board all four control calls reached the TA. All four valid
 requests returned `TEE_ERROR_NO_DATA`. The command exited unsuccessfully.
 No HUK-derived identity was available. This result does not establish the
 physical OTP contents or the location of a writable HUK field.
+
+## OpenSSL application interface
+
+Run these from the checkout after SDK setup. Both use containers.
+
+```sh
+./efw dice pkcs11-test
+./efw dice pkcs11-build
+```
+
+The first command builds [pkcs11-provider 1.3.0](https://github.com/openssl-projects/pkcs11-provider/releases/tag/v1.3.0)
+and the SDK's OpenSSL 3.2.1 for an isolated host interoperability test.
+It generates an ephemeral CA, intermediate and two leaf identities in
+container tmpfs. A separate test module links the fixture from
+`tests/pkcs11/`. It verifies challenge signatures and a TLS 1.3 exchange
+over loopback, including peer certificate validation and application data.
+This is a software interface test. It does not demonstrate DICE derivation.
+
+The second command prints paths to the ARM64 module `efw-dice.so` and
+certificate reader `efw-dice-certs`. Both link the OP-TEE client directly.
+Neither has a software signing fallback. The build checks their link maps
+and symbols. These artifacts are separate from the firmware image.
+The 4.11 measurement image lacks the identity TA and the OpenSSL command.
+The module exposes no token when either leaf is unavailable. The reader
+exits with an error in that case.
+
+### Application usage once provisioned
+
+Load the default and PKCS#11 providers together. Adapt both module paths
+to the installed files, and point `OPENSSL_CONF` at this configuration.
+
+```ini
+openssl_conf = init
+config_diagnostics = 1
+[init]
+providers = providers
+[providers]
+default = default_sect
+pkcs11 = pkcs11_sect
+[default_sect]
+activate = 1
+[pkcs11_sect]
+module = /usr/lib/ossl-modules/pkcs11.so
+pkcs11-module-path = /usr/lib/efw-dice.so
+pkcs11-module-cache-keys = false
+pkcs11-module-login-behavior = never
+activate = 1
+```
+
+Use the TLS identity for client authentication. Supply an independently
+trusted CA for the server.
+
+```sh
+set -e
+efw-dice-certs tls leaf >client.pem
+efw-dice-certs tls intermediates >chain.pem
+openssl s_client -tls1_3 -connect "${HOST}:443" -verify_hostname "$HOST" \
+    -verify_return_error -CAfile server-ca.pem -cert client.pem -cert_chain chain.pem \
+    -key 'pkcs11:token=EFW-DICE;object=tls;type=private'
+```
+
+Use the other key to sign an application challenge.
+
+```sh
+openssl dgst -sha256 -sign 'pkcs11:token=EFW-DICE;object=challenge;type=private' \
+    -out proof.der challenge.bin
+```
+
+The two keys have separate roles. Both sign arbitrary 32-byte digests via
+`CKM_ECDSA`. The application must define the challenge transcript and
+enforce nonce freshness. The module offers no PIN-based access control.
+Any process permitted to access the TA may request signatures subject to
+its policy. The verifier must check the chain, role and boot identity.
+
+### Trusted application contract
+
+`pkcs11/identity.h` defines a distinct identity TA UUID and two commands.
+Both take a value input with the role in field A and zero in field B.
+GET_IDENTITY takes one output buffer containing the 32-byte SHA-256 of the
+leaf DER, the 65-byte uncompressed P-256 public point and a sequence of
+two to eight length-prefixed DER certificates. The chain is leaf first,
+excludes the root and fits in 16 KiB including two-byte big-endian lengths.
+The client checks framing. The relying party validates X.509 trust.
+
+SIGN_DIGEST takes the expected leaf fingerprint and SHA-256 digest as two
+32-byte input buffers and returns a 64-byte big-endian ECDSA r and s pair.
+The future TA must recheck authorization and the fingerprint on each call.
+It must deny signing on missing HUK, untrusted boot or invalid enrollment.
+Neither command permits exporting private keys, CDIs or issuer handles.

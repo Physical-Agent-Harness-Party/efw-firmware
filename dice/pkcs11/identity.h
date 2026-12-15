@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+#ifndef EFW_IDENTITY_H
+#define EFW_IDENTITY_H
+#include <stddef.h>
+#include <stdint.h>
+
+#define EFW_IDENTITY_UUID { 0x2cd310e8, 0x1841, 0x4915, \
+    { 0xb9, 0x8c, 0xa8, 0x7e, 0x47, 0x94, 0xa2, 0xdd } }
+enum { EFW_GET_IDENTITY = 1, EFW_SIGN_DIGEST = 2 };
+enum { EFW_TLS = 1, EFW_CHALLENGE = 2 };
+/* V1 wire format, no native integers or pointers. Fingerprint is SHA-256
+ * of leaf DER. Then SEC1 uncompressed point and a sequence of big-endian
+ * uint16 length + DER, leaf first, excluding the trust anchor. */
+#define EFW_CHAIN_MAX 16384
+struct identity {
+    uint8_t fingerprint[32];
+    uint8_t point[65];
+    uint8_t chain[EFW_CHAIN_MAX];
+};
+int get_identity(unsigned role, struct identity *out, size_t *size);
+int sign_digest(unsigned role, const uint8_t fingerprint[32],
+                const uint8_t digest[32], uint8_t raw[64]);
+
+static inline size_t chain_entry_size(const uint8_t *p)
+{
+    return ((size_t)p[0] << 8) | p[1];
+}
+#endif

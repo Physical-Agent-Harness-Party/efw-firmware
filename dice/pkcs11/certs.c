@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <stdio.h>
+#include <string.h>
+#include "chain.h"
+
+static void pem(const uint8_t *der, size_t n)
+{
+    const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    puts("-----BEGIN CERTIFICATE-----");
+    for (size_t i = 0; i < n; i += 3) {
+        unsigned bits = der[i] << 16;
+        if (i + 1 < n)
+            bits |= der[i + 1] << 8;
+        if (i + 2 < n)
+            bits |= der[i + 2];
+        putchar(alphabet[bits >> 18]);
+        putchar(alphabet[(bits >> 12) & 63]);
+        putchar(i + 1 < n ? alphabet[(bits >> 6) & 63] : '=');
+        putchar(i + 2 < n ? alphabet[bits & 63] : '=');
+        if ((i + 3) % 48 == 0 || i + 3 >= n)
+            putchar('\n');
+    }
+    puts("-----END CERTIFICATE-----");
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 3 || (strcmp(argv[1], "tls") && strcmp(argv[1], "challenge")) ||
+        (strcmp(argv[2], "leaf") && strcmp(argv[2], "intermediates"))) {
+        fputs("Usage: efw-dice-certs tls|challenge leaf|intermediates\n", stderr);
+        return 2;
+    }
+    struct identity id;
+    unsigned role = !strcmp(argv[1], "tls") ? EFW_TLS : EFW_CHALLENGE;
+    size_t size = 0;
+    if (!get_identity(role, &id, &size) || !valid_chain(&id, size)) {
+        fputs("DICE identity unavailable or malformed\n", stderr);
+        return 1;
+    }
+    int leaf = !strcmp(argv[2], "leaf");
+    size -= offsetof(struct identity, chain);
+    for (size_t i = 0; i < size;) {
+        size_t n = chain_entry_size(id.chain + i);
+        if ((i == 0) == leaf)
+            pem(id.chain + i + 2, n);
+        i += n + 2;
+    }
+    return fflush(stdout) || ferror(stdout);
+}

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include <tee_client_api.h>
+#include "identity.h"
+
+static int invoke(unsigned command, unsigned role, TEEC_Operation *op)
+{
+    TEEC_Context ctx;
+    TEEC_Session session;
+    TEEC_UUID uuid = EFW_IDENTITY_UUID;
+    uint32_t origin = 0;
+    if (role != EFW_TLS && role != EFW_CHALLENGE)
+        return 0;
+    op->params[0].value.a = role;
+    if (TEEC_InitializeContext(NULL, &ctx) != TEEC_SUCCESS)
+        return 0;
+    TEEC_Result rc = TEEC_OpenSession(&ctx, &session, &uuid, TEEC_LOGIN_PUBLIC,
+                                      NULL, NULL, &origin);
+    if (rc == TEEC_SUCCESS) {
+        rc = TEEC_InvokeCommand(&session, command, op, &origin);
+        TEEC_CloseSession(&session);
+    }
+    TEEC_FinalizeContext(&ctx);
+    return rc == TEEC_SUCCESS;
+}
+
+int get_identity(unsigned role, struct identity *out, size_t *size)
+{
+    TEEC_Operation op = {0};
+    op.paramTypes = TEEC_PARAM_TYPES(TEEC_VALUE_INPUT, TEEC_MEMREF_TEMP_OUTPUT,
+                                     TEEC_NONE, TEEC_NONE);
+    op.params[1].tmpref = (TEEC_TempMemoryReference){out, sizeof(*out)};
+    if (!invoke(EFW_GET_IDENTITY, role, &op) || op.params[1].tmpref.size > sizeof(*out))
+        return 0;
+    *size = op.params[1].tmpref.size;
+    return 1;
+}
+
+int sign_digest(unsigned role, const uint8_t fingerprint[32],
+                const uint8_t digest[32], uint8_t raw[64])
+{
+    TEEC_Operation op = {0};
+    op.paramTypes = TEEC_PARAM_TYPES(TEEC_VALUE_INPUT, TEEC_MEMREF_TEMP_INPUT,
+                                     TEEC_MEMREF_TEMP_INPUT, TEEC_MEMREF_TEMP_OUTPUT);
+    op.params[1].tmpref = (TEEC_TempMemoryReference){(void *)fingerprint, 32};
+    op.params[2].tmpref = (TEEC_TempMemoryReference){(void *)digest, 32};
+    op.params[3].tmpref = (TEEC_TempMemoryReference){raw, 64};
+    return invoke(EFW_SIGN_DIGEST, role, &op) && op.params[3].tmpref.size == 64;
+}
