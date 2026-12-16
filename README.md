@@ -14,19 +14,36 @@ from ATK. The SDK, toolchains, signing keys and firmware images stay local.
 ## Use DICE with OpenSSL
 
 On an [enrolled board with the DICE runtime](dice/README.md#application-usage-on-the-enrolled-board),
-run these two commands for a DICE-backed key and a self-signed certificate.
+create `key.pem`, then choose one of the two commands below.
+
+### Create the DICE key reference
 
 ```sh
 openssl genpkey -algorithm EC -propquery provider=pkcs11 -pkeyopt dice:tls -out key.pem
+```
+
+`key.pem` references the board’s existing P-256 TLS key. The private key
+stays in OP-TEE.
+
+### Option A — Generate a self-signed certificate for testing
+
+```sh
 openssl req -new -x509 -key key.pem -subj /CN=rk3588 -days 365 -out cert.pem
 ```
 
-Use `key.pem` and `cert.pem` as usual with the firmware’s OpenSSL.
-`dice:tls` selects the board’s existing P-256 TLS key. Only a reference
-is written to disk. The private key stays in OP-TEE.
+### Option B — Generate a certificate signing request (CSR)
 
-For the [original DICE chain or a CA-issued certificate](dice/README.md#certificate-options),
-replace the second command.
+Use the subject and any subject alternative names required by your
+application’s certificate authority (CA). This example uses `rk3588`.
+
+```sh
+openssl req -new -key key.pem -subj /CN=rk3588 -out request.csr
+```
+
+Send `request.csr` to the CA and save the issued certificate as `cert.pem`.
+
+With either option, use `cert.pem` and `key.pem` together with the firmware’s
+OpenSSL. You can also [export the original DICE certificate chain](dice/README.md#certificate-options).
 
 ## Build your first image
 
