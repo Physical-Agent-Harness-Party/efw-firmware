@@ -22,18 +22,20 @@ openssl req -in request.csr -noout -pubkey -out request.pub
 cmp key.pub request.pub
 echo 'PASS self-signed certificate and CSR'
 
-openssl storeutl -certs -out cert.pem 'pkcs11:token=EFW-DICE;object=tls;type=cert'
+# With zero matches storeutl can leave an existing output file untouched.
+: > chain.pem
+openssl storeutl -certs -out chain.pem 'pkcs11:token=EFW-DICE;object=tls;type=cert'
 if [ "${1:-}" = enrolled ]; then
     /efw/bin/efw-dice-certs tls leaf > expected.pem
     /efw/bin/efw-dice-certs tls intermediates >> expected.pem
     # OpenSSL storeutl appends a count after the PEM blocks.
-    sed '${/^Total found: [0-9]*$/d;}' cert.pem > actual.pem
+    sed '${/^Total found: [0-9]*$/d;}' chain.pem > actual.pem
     cmp expected.pem actual.pem
-    openssl x509 -in cert.pem -noout -pubkey -out chain.pub
+    openssl x509 -in chain.pem -noout -pubkey -out chain.pub
     cmp key.pub chain.pub
     echo 'PASS original DICE chain'
 else
-    if grep -q 'BEGIN CERTIFICATE' cert.pem || /efw/bin/efw-dice-certs tls evidence > evidence.der; then
+    if grep -q 'BEGIN CERTIFICATE' chain.pem || /efw/bin/efw-dice-certs tls evidence > evidence.der; then
         echo 'Unexpected DICE certificate or evidence without enrollment' >&2
         exit 1
     fi
