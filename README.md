@@ -73,6 +73,7 @@ git diff -- patches overlay manifest
 - [SDK changes](docs/customizations.md) explains how profile 06 differs from stock.
 - [SDK preparation](docs/preparation.md) and [clean release builds](generation/README.md) cover reproducible rebuilds.
 - [Remote board tests](docs/local-development.md#test-on-the-windows-host) cover flashing and independent readback. Back up board data before updating.
+- [Generate `cert.pem` and `key.pem`](dice/README.md#generate-certpem-and-keypem) for an OpenSSL application using the board’s DICE key.
 - [DICE hardware results](dice/README.md#physical-dice-test-on-2026-12-15) cover OpenSSL challenge signing and TLS 1.3 client authentication across a warm reboot.
 
 GitHub runs lightweight source checks. Full firmware builds require the
