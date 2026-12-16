@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <pkcs11.h>
-#include "identity.h"
+#include "chain.h"
 extern unsigned signatures;
 
 int main(void)
@@ -16,7 +16,7 @@ int main(void)
     CK_OBJECT_HANDLE objs[8];
     CK_ULONG count = 0;
     assert(f->C_FindObjectsInit(a, NULL, 0) == CKR_OK);
-    assert(f->C_FindObjects(a, objs, 8, &count) == CKR_OK && count == 6);
+    assert(f->C_FindObjects(a, objs, 8, &count) == CKR_OK && count == 7);
     assert(f->C_FindObjectsFinal(a) == CKR_OK);
     CK_BYTE buf[256] = {0}, digest[32] = {0};
     CK_ATTRIBUTE attr = {CKA_VALUE, buf, sizeof(buf)};
@@ -38,6 +38,14 @@ int main(void)
     cert.pValue = der;
     assert(f->C_GetAttributeValue(a, 3, &cert, 1) == CKR_OK);
     assert(!memcmp(der, id.chain + 2, cert.ulValueLen));
+    const uint8_t *issuer = id.chain + 2 + cert.ulValueLen;
+    cert.ulValueLen = sizeof(der);
+    assert(f->C_GetAttributeValue(a, 7, &cert, 1) == CKR_OK);
+    assert(cert.ulValueLen == chain_entry_size(issuer));
+    assert(!memcmp(der, issuer + 2, cert.ulValueLen));
+    CK_ATTRIBUTE subject = {CKA_SUBJECT, der, sizeof(der)};
+    assert(f->C_GetAttributeValue(a, 7, &subject, 1) == CKR_OK);
+    assert(subject.ulValueLen > 2 && der[0] == 0x30);
     assert(f->C_DestroyObject(a, 1) == CKR_FUNCTION_NOT_SUPPORTED);
     CK_MECHANISM m = {CKM_ECDSA, NULL, 0};
     assert(f->C_SignInit(a, &m, 3) == CKR_KEY_HANDLE_INVALID);

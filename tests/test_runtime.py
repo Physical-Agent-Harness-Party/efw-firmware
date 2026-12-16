@@ -88,6 +88,23 @@ class Runtime(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "file type"):
                 package.inventory(root)
 
+    def test_command_link(self):
+        stock = b"drwxr-xr-x 0/0 123 2026-01-01 12:00 squashfs-root/usr/bin\n"
+        link = b"lrwxrwxrwx 0/0 16 2026-01-01 12:00 squashfs-root/usr/bin/openssl -> /efw/bin/openssl\n"
+        binary = b"-rwxr-xr-x 0/0 99 2026-01-01 12:00 squashfs-root/efw/bin/openssl\n"
+        with patch.object(package, "run", return_value=stock):
+            before = package.entries("stock")
+        image = stock.replace(b"123", b"321") + link + binary
+        with patch.object(package, "run", return_value=image):
+            self.assertEqual(before, package.entries("lab", runtime=True))
+            with self.assertRaisesRegex(ValueError, "already supplies"):
+                package.entries("stock")
+        for bad in (binary, link, image.replace(b"/efw/bin/", b"/tmp/"),
+                    image.replace(b"-rwxr-xr-x", b"-rw-r--r--")):
+            with patch.object(package, "run", return_value=bad):
+                with self.assertRaises(ValueError):
+                    package.entries("lab", runtime=True)
+
     def test_update_init(self):
         init = b"#!/bin/sh\nHASH=" + b"a"*64 + b"\nOFFSET=4096\n"
         archive = b"070701prefix" + init + b"trailer"

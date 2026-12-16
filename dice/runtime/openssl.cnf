@@ -13,3 +13,4 @@ pkcs11-module-path = /efw/lib/efw-dice.so
 pkcs11-module-cache-keys = false
 pkcs11-module-login-behavior = never
 activate = 1
+pkcs11-module-encode-provider-uri-to-pem = true

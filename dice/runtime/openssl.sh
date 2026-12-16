@@ -22,6 +22,7 @@ cp apps/openssl "$root/bin/"
 cp libcrypto.so.3 libssl.so.3 "$root/lib/"
 cp LICENSE.txt "$root/licenses/openssl.txt"
 cd "$work/pkcs11-provider-1.3.0"
+patch -p1 --fuzz=0 < /src/dice/runtime/provider.patch
 cat >arm.ini <<CROSS
 [binaries]
 c = '${cross}gcc'

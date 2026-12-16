@@ -1,0 +1,81 @@
+--- a/src/kmgmt/internal.h
++++ b/src/kmgmt/internal.h
+@@ -37,4 +37,5 @@
+             CK_ULONG ec_params_size;
+             bool paramgen;
++            bool dice_tls;
+         } ec;
+         struct {
+--- a/src/kmgmt/ec.c
++++ b/src/kmgmt/ec.c
+@@ -4,4 +4,5 @@
+ #include "provider.h"
+ #include "kmgmt/internal.h"
++#include "store.h"
+
+ #define X962_PRIME_OID 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01
+@@ -527,4 +528,5 @@
+ {
+     static OSSL_PARAM p11prov_ec_params[] = {
++        OSSL_PARAM_utf8_string("dice", NULL, 0),
+         OSSL_PARAM_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, NULL, 0),
+         OSSL_PARAM_utf8_string(P11PROV_PARAM_URI, NULL, 0),
+@@ -549,4 +551,15 @@
+     if (params == NULL) {
+         return RET_OSSL_OK;
++    }
++
++    p = OSSL_PARAM_locate_const(params, "dice");
++    if (p) {
++        const char *role = NULL;
++        if (ctx->type != CKK_EC || ctx->data.ec.paramgen
++            || !OSSL_PARAM_get_utf8_string_ptr(p, &role) || !role
++            || strcmp(role, "tls") != 0) {
++            return RET_OSSL_ERR;
++        }
++        ctx->data.ec.dice_tls = true;
+     }
+
+@@ -623,4 +636,20 @@
+ }
+
++/* DICE derives one TLS key for the measured identity. Take a reference
++ * through the normal store path. Never generate or import key material. */
++static int dice_take_key(const OSSL_PARAM params[], void *arg)
++{
++    P11PROV_OBJ **key = arg;
++    const OSSL_PARAM *ref = OSSL_PARAM_locate_const(
++        params, OSSL_OBJECT_PARAM_REFERENCE);
++
++    if (!ref || *key) {
++        return RET_OSSL_ERR;
++    }
++    *key = p11prov_kmgmt_load(ref->data, ref->data_size, CKK_EC);
++    return *key && p11prov_obj_get_class(*key) == CKO_PRIVATE_KEY
++               ? RET_OSSL_OK : RET_OSSL_ERR;
++}
++
+ static void *p11prov_ec_gen(void *genctx, OSSL_CALLBACK *cb_fn, void *cb_arg)
+ {
+@@ -628,4 +657,21 @@
+     void *key;
+     CK_RV ret;
++
++    if (ctx->type == CKK_EC && ctx->data.ec.dice_tls) {
++        P11PROV_OBJ *tls = NULL;
++        if (ctx->uri || ctx->key_usage || ctx->data.ec.paramgen
++            || ctx->data.ec.ec_params != prime256v1_param) {
++            return NULL;
++        }
++        if (p11prov_store_direct_fetch(
++                ctx->provctx, "pkcs11:token=EFW-DICE;object=tls;type=private",
++                dice_take_key, &tls, NULL, NULL) != RET_OSSL_OK) {
++            if (tls) {
++                p11prov_obj_free(tls);
++            }
++            return NULL;
++        }
++        return tls;
++    }
+
+     if (ctx->data.ec.paramgen) {

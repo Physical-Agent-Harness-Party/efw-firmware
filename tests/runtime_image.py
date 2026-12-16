@@ -100,7 +100,7 @@ def audit(lab, stock, work, expected=None, lab_identity=False):
     require(record == (lab / "expected.bin").read_bytes() and
             frame == owner.embedded_authority(raw) == (lab / "owner/inputs/dice-authority.bin").read_bytes(),
             "Shipped boot measurements or owner mismatch")
-    require(entries(rootfs) == entries(stock / "inputs/rootfs.img"), "Stock inventory")
+    require(entries(rootfs, runtime=True) == entries(stock / "inputs/rootfs.img"), "Stock inventory")
     tree = runtime / "root/efw"
     inventory(tree)
     for name in FILES:

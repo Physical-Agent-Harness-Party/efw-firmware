@@ -6,7 +6,10 @@
 
 #define SLOT 1
 #define SESSIONS 32
-#define OBJECTS 6
+#define ROLE_OBJECTS 6
+/* Additional TLS certificates follow the six role objects, leaf first in searches. */
+static const uint8_t *issuers[7];
+static unsigned object_count;
 /* Each role has private key, public key, certificate, in that order. */
 static const CK_ULONG classes[] = { CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_CERTIFICATE };
 static const char *const labels[] = { "tls", "challenge" };
@@ -33,7 +36,20 @@ static int load(unsigned role)
 {
     struct identity *id = &ids[role - 1];
     size_t size = 0;
-    return get_identity(role, id, &size) && valid_chain(id, size);
+    if (!get_identity(role, id, &size) || !valid_chain(id, size))
+        return 0;
+    if (role == EFW_TLS) {
+        size_t pos = 2 + chain_entry_size(id->chain);
+        unsigned count = 0;
+        while (pos < size - offsetof(struct identity, chain)) {
+            if (count == sizeof(issuers) / sizeof(issuers[0]))
+                return 0;
+            issuers[count++] = id->chain + pos;
+            pos += 2 + chain_entry_size(id->chain + pos);
+        }
+        object_count = ROLE_OBJECTS + count;
+    }
+    return 1;
 }
 
 static CK_RV impl_Initialize(CK_VOID_PTR arg)
@@ -199,12 +215,15 @@ static CK_RV impl_GetSessionInfo(CK_SESSION_HANDLE h, CK_SESSION_INFO_PTR info)
 
 static CK_RV attribute(CK_OBJECT_HANDLE obj, CK_ATTRIBUTE_PTR attr, int match)
 {
-    unsigned index = (obj - 1) / 3;
+    int issuer = obj > ROLE_OBJECTS;
+    unsigned index = issuer ? 0 : (obj - 1) / 3;
     struct identity *id = &ids[index];
-    CK_ULONG cls = classes[(obj - 1) % 3], kind = CKK_EC, cert = CKC_X_509;
+    CK_ULONG cls = issuer ? CKO_CERTIFICATE : classes[(obj - 1) % 3];
+    const uint8_t *entry = issuer ? issuers[obj - ROLE_OBJECTS - 1] : id->chain;
+    CK_ULONG kind = CKK_EC, cert = CKC_X_509;
     CK_MECHANISM_TYPE mechanism = CKM_ECDSA;
     CK_BBOOL priv = cls == CKO_PRIVATE_KEY, yes = CK_TRUE, no = CK_FALSE;
-    uint8_t role = index + 1;
+    uint8_t object_id = issuer ? obj : index + 1;
     static const uint8_t prime256v1[] = {6,8,42,134,72,206,61,3,1,7};
     uint8_t point[67] = {4,65};
     const void *data = NULL;
@@ -212,7 +231,7 @@ static CK_RV attribute(CK_OBJECT_HANDLE obj, CK_ATTRIBUTE_PTR attr, int match)
 #define VALUE(v) do { data = &(v); n = sizeof(v); } while (0)
     switch (attr->type) {
     case CKA_CLASS: VALUE(cls); break;
-    case CKA_ID: VALUE(role); break;
+    case CKA_ID: VALUE(object_id); break;
     case CKA_LABEL: data = labels[index]; n = strlen(data); break;
     case CKA_TOKEN: VALUE(yes); break;
     case CKA_PRIVATE: VALUE(priv); break;
@@ -224,9 +243,13 @@ static CK_RV attribute(CK_OBJECT_HANDLE obj, CK_ATTRIBUTE_PTR attr, int match)
             return CKR_ATTRIBUTE_SENSITIVE;
         }
         if (cls == CKO_CERTIFICATE) {
-            data = id->chain + 2;
-            n = chain_entry_size(id->chain);
+            data = entry + 2;
+            n = chain_entry_size(entry);
         }
+        break;
+    case CKA_SUBJECT:
+        if (cls == CKO_CERTIFICATE)
+            data = cert_subject(entry, &n);
         break;
     case CKA_CERTIFICATE_TYPE:
         if (cls == CKO_CERTIFICATE)
@@ -279,7 +302,7 @@ static CK_RV impl_GetAttributeValue(CK_SESSION_HANDLE h, CK_OBJECT_HANDLE obj,
                                     CK_ATTRIBUTE_PTR attrs, CK_ULONG count)
 {
     SESSION(h);
-    if (!obj || obj > OBJECTS)
+    if (!obj || obj > object_count)
         return CKR_OBJECT_HANDLE_INVALID;
     if (!attrs && count)
         return CKR_ARGUMENTS_BAD;
@@ -301,7 +324,7 @@ static CK_RV impl_FindObjectsInit(CK_SESSION_HANDLE h, CK_ATTRIBUTE_PTR attrs, C
         return CKR_ARGUMENTS_BAD;
     s->searching = 1;
     s->matches = 0;
-    for (unsigned obj = 1; obj <= OBJECTS; ++obj) {
+    for (unsigned obj = 1; obj <= object_count; ++obj) {
         CK_ULONG i;
         for (i = 0; i < count; ++i) {
             CK_ATTRIBUTE copy = attrs[i];
@@ -323,7 +346,7 @@ static CK_RV impl_FindObjects(CK_SESSION_HANDLE h, CK_OBJECT_HANDLE_PTR objs, CK
     if (!count || (!objs && max))
         return CKR_ARGUMENTS_BAD;
     *count = 0;
-    for (unsigned obj = 1; obj <= OBJECTS && *count < max; ++obj) {
+    for (unsigned obj = 1; obj <= object_count && *count < max; ++obj) {
         if (s->matches & (1U << obj)) {
             objs[(*count)++] = obj;
             s->matches &= ~(1U << obj);

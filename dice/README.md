@@ -114,8 +114,9 @@ manifest digest and `OUT` to a new directory. Use the usual
 ```
 
 This option requires the owner digest. It verifies the original profile 06
-manifest and dm-verity root, then appends a private `/efw` directory to
-a copy of SquashFS. It updates the root hash and offset in the boot
+manifest and dm-verity root, then repacks SquashFS with the private `/efw`
+runtime and a new `/usr/bin/openssl` link to `/efw/bin/openssl`. It updates
+the root hash and offset in the boot
 ramdisk and derives the BL32 reference from the resulting boot FIT.
 The original owner bundle and system OpenSSL installation stay unchanged.
 The new BL32 includes the ARM64 identity TA as an early TA.
@@ -536,47 +537,52 @@ exits with an error in that case.
 
 ### Application usage on the enrolled board
 
-Run the following in a board shell. Use the packaged OpenSSL and check
-that both the default and PKCS#11 providers are active.
+Follow the [two OpenSSL commands](../README.md#use-dice-with-openssl)
+to create `key.pem` and `cert.pem`. The firmware’s OpenSSL loads its own
+libraries and provider configuration automatically. Applications with
+their own TLS libraries must support the PKCS#11 provider URI PEM format.
+
+The firmware adds the `dice:tls` key generation option to the PKCS#11
+provider. OpenSSL itself is unmodified. Selecting `provider=pkcs11` makes
+the operation fail if the token is unavailable. Repeating the command
+references the same key for the same measured identity. Regenerate both
+files if a firmware update changes that identity.
+
+The December 15 lab image predates this provider option. On updated
+firmware, [the CLI test](../tests/dice_cli.sh) checks both key types,
+the original chain, self-signing and CSR generation.
+
+### Certificate options
+
+The README's `openssl req -new -x509` creates a self-signed certificate.
+To use a different issuer, keep the first command and choose one of the
+following for the second.
+
+**Original DICE chain.** Export the enrolled TLS client certificate and
+its intermediates, leaf first. The root is omitted. OpenSSL 3.5 appends
+a count after the PEM blocks, which its PEM reader ignores.
 
 ```sh
-export PATH="/efw/bin:$PATH"
-export OPENSSL_CONF=/efw/etc/openssl.cnf
-openssl list -providers
+openssl storeutl -certs -out cert.pem 'pkcs11:token=EFW-DICE;object=tls;type=cert'
 ```
 
-For a separate installation, adjust both module paths in this example
-and point `OPENSSL_CONF` at the resulting file.
-
-```ini
-openssl_conf = init
-config_diagnostics = 1
-[init]
-providers = providers
-[providers]
-default = default_sect
-pkcs11 = pkcs11_sect
-[default_sect]
-activate = 1
-[pkcs11_sect]
-module = /usr/lib/ossl-modules/pkcs11.so
-pkcs11-module-path = /usr/lib/efw-dice.so
-pkcs11-module-cache-keys = false
-pkcs11-module-login-behavior = never
-activate = 1
-```
-
-Use the TLS identity for client authentication. Supply an independently
-trusted CA for the server. Set `HOST` to its DNS name and ensure the board
-clock is correct before validating certificates.
+**Application CA.** Create a signed request and send `request.csr` to the
+CA. Save the returned certificate and any intermediates as `cert.pem`,
+leaf first. The self-signed and application certificates use the same key
+but carry no DICE certificate chain.
 
 ```sh
-set -e
-efw-dice-certs tls leaf >client.pem
-efw-dice-certs tls intermediates >chain.pem
+openssl req -new -key key.pem -subj /CN=rk3588 -out request.csr
+```
+
+### Use the credentials
+
+For TLS client authentication, set `HOST` to the server DNS name, use a
+trusted server CA and check the board clock.
+
+```sh
 openssl s_client -tls1_3 -connect "${HOST}:443" -verify_hostname "$HOST" \
-    -verify_return_error -CAfile server-ca.pem -cert client.pem -cert_chain chain.pem \
-    -key 'pkcs11:token=EFW-DICE;object=tls;type=private'
+    -verify_return_error -CAfile server-ca.pem -cert cert.pem -key key.pem
 ```
 
 Use the other key to sign an application challenge.
@@ -622,7 +628,7 @@ a caller-supplied subject nor arbitrary bytes to sign are accepted.
 With an enrollment-enabled TA, request and inspect the public CSR using
 
 ```sh
-efw-dice-certs device csr > device.csr.der &&
+/efw/bin/efw-dice-certs device csr > device.csr.der &&
     openssl req -inform DER -in device.csr.der -verify -noout -subject
 ```
 
@@ -690,7 +696,7 @@ Their evidence is identical when the enrolled device and boot inputs match.
 After enrollment, use the matching client and TA to export the certificate.
 
 ```sh
-efw-dice-certs tls evidence > evidence.der
+/efw/bin/efw-dice-certs tls evidence > evidence.der
 openssl x509 -inform DER -in evidence.der -noout -subject -issuer
 ```
 
