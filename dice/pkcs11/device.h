@@ -8,7 +8,7 @@
 #include "identity.h"
 
 /* Public, untrusted DER only. The TA validates the snapshot against its
- * own trust anchor and the derived DeviceID key on every operation. */
+ * own trust anchor and the derived DeviceID key for enrolled operations. */
 static inline int read_device_cert(const char *path, uint8_t der[EFW_DEVICE_MAX], size_t *size)
 {
     struct stat st;

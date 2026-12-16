@@ -33,10 +33,15 @@ int main(void)
         goto fail;
     }
     for (unsigned role = EFW_TLS; role <= EFW_CHALLENGE; ++role) {
-        for (unsigned cmd = EFW_GET_IDENTITY; cmd <= EFW_GET_EVIDENCE; ++cmd) {
+        const unsigned commands[] = {EFW_GET_IDENTITY, EFW_SIGN_DIGEST, EFW_GET_EVIDENCE,
+                                     EFW_GET_TLS_KEY, EFW_SIGN_TLS};
+        for (size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); ++i) {
+            unsigned cmd = commands[i];
+            if (role != EFW_TLS && (cmd == EFW_GET_TLS_KEY || cmd == EFW_SIGN_TLS))
+                continue;
             uint8_t fp[32] = {0}, digest[32] = {0}, buf[sizeof(struct identity)] = {0};
             TEEC_Operation op = {0};
-            int sign = cmd == EFW_SIGN_DIGEST;
+            int sign = cmd == EFW_SIGN_DIGEST || cmd == EFW_SIGN_TLS;
             op.params[0].value.a = role;
             op.paramTypes = sign ?
                 TEEC_PARAM_TYPES(TEEC_VALUE_INPUT, TEEC_MEMREF_TEMP_INPUT,
@@ -67,7 +72,7 @@ int main(void)
     }
     TEEC_CloseSession(&session);
     TEEC_FinalizeContext(&ctx);
-    puts("PASS identity TA denied enrollment and all three operations for both roles");
+    puts("PASS identity TA denied enrollment, enrolled operations and TLS key access");
     return 0;
 fail:
     fprintf(stderr, "Unexpected identity TA response rc=%08x origin=%u\n", rc, origin);

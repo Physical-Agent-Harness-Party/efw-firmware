@@ -110,7 +110,8 @@ def install_runtime(bundle, pin, out, ca=None, *, lab_identity=False):
         base.extend(["-v", f"{cache / name}:/work/cache/{name}:ro"])
     configured = ["--configured"] if ca is not None else []
     if lab_identity:
-        check(ca, "Missing enrollment CA for lab identity")
+        if ca is None:
+            configured.append("--unconfigured")
         configured.append("--lab-identity")
     subprocess.run(base + ["-i", image, "bash", "/src/dice/identity/target.sh", "/out", "early",
                            *configured], input=ca or b"", check=True)

@@ -209,8 +209,8 @@ def dice_firmware(args):
     require(not args.identity_runtime or authority, "Identity runtime requires --owner-spki-sha512")
     require(args.enrollment_ca is None or args.identity_runtime,
             "--enrollment-ca requires --identity-runtime")
-    require(not args.lab_identity or (args.identity_runtime and args.enrollment_ca),
-            "--lab-identity requires --identity-runtime and --enrollment-ca")
+    require(not args.lab_identity or args.identity_runtime,
+            "--lab-identity requires --identity-runtime")
     if args.factory_token_sha256 is not None:
         require(not args.identity_runtime and authority and
                 re.fullmatch("[0-9a-f]{64}", args.factory_token_sha256),
@@ -317,9 +317,9 @@ def main(argv=None):
     firmware.add_argument("--factory-token-sha256",
                           help="build a separate UART-gated HUK provisioning image (digest only)")
     firmware.add_argument("--lab-identity", action="store_true",
-                          help="allow hardware identity in a controlled lab with trusted early boot")
+                          help="enable hardware TLS signing in a controlled lab with trusted early boot")
     firmware.add_argument("--enrollment-ca", type=Path,
-                          help="compile a public DER enrollment root into the identity TA")
+                          help="add a DER enrollment root for DeviceID and attestation")
     firmware.add_argument("--owner-spki-sha512", help="bind BL32 to the owner's public key (128 hex digits)")
     firmware.add_argument("--bundle", type=Path)
     firmware.add_argument("--manifest-sha256")

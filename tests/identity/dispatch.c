@@ -24,6 +24,38 @@ static TEE_Result invoke_with_cert(uint32_t cmd, uint32_t types, TEE_Param p[4])
     return rc;
 }
 
+/* Key-only operations never attach a DeviceID to the session. */
+int get_tls_key(struct identity *out, size_t *size)
+{
+    TEE_Param p[4] = {0};
+    p[0].value.a = EFW_TLS;
+    p[1].memref.buffer = out;
+    p[1].memref.size = sizeof(*out);
+    TEE_Result rc = TA_InvokeCommandEntryPoint(NULL, EFW_GET_TLS_KEY, 0x61, p);
+    *size = p[1].memref.size;
+    return rc == TEE_SUCCESS && *size == offsetof(struct identity, chain);
+}
+
+int sign_tls(const uint8_t fingerprint[32], const uint8_t digest[32], uint8_t raw[64])
+{
+    TEE_Param p[4] = {0};
+    uint8_t wrong[32];
+    memcpy(wrong, fingerprint, 32);
+    wrong[0] ^= 1;
+    p[0].value.a = EFW_TLS;
+    p[1].memref.buffer = wrong;
+    p[2].memref.buffer = (void *)digest;
+    p[1].memref.size = p[2].memref.size = 32;
+    p[3].memref.buffer = raw;
+    p[3].memref.size = 64;
+    assert(TA_InvokeCommandEntryPoint(NULL, EFW_SIGN_TLS, 0x6551, p) == TEE_ERROR_ACCESS_DENIED);
+    assert(!p[3].memref.size);
+    p[1].memref.buffer = (void *)fingerprint;
+    p[3].memref.size = 64;
+    return TA_InvokeCommandEntryPoint(NULL, EFW_SIGN_TLS, 0x6551, p) == TEE_SUCCESS &&
+           p[3].memref.size == 64;
+}
+
 int get_identity(unsigned role, struct identity *out, size_t *size)
 {
     TEE_Param p[4] = {0};

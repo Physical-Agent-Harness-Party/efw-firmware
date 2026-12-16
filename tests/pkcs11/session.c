@@ -29,7 +29,8 @@ TEEC_Result TEEC_OpenSession(TEEC_Context *ctx, TEEC_Session *session, const TEE
 {
     const TEEC_UUID id = EFW_IDENTITY_UUID;
     assert(!memcmp(uuid, &id, sizeof(id)) && login == TEEC_LOGIN_PUBLIC && !data);
-    if (expected == EFW_GET_DEVICE_CSR || expected == EFW_GET_ENROLLMENT_ROOT) {
+    if (expected == EFW_GET_DEVICE_CSR || expected == EFW_GET_ENROLLMENT_ROOT ||
+        expected == EFW_GET_TLS_KEY || expected == EFW_SIGN_TLS) {
         assert(!op);
     } else {
         assert(op && op->paramTypes == TEEC_MEMREF_TEMP_INPUT);
@@ -43,6 +44,10 @@ TEEC_Result TEEC_InvokeCommand(TEEC_Session *session, uint32_t cmd, TEEC_Operati
                                uint32_t *origin)
 {
     assert(cmd == expected);
+    if (cmd == EFW_GET_TLS_KEY || cmd == EFW_SIGN_TLS)
+        assert(op->params[0].value.a == EFW_TLS && !op->params[0].value.b);
+    if (cmd == EFW_GET_TLS_KEY)
+        assert(op->params[1].tmpref.size == offsetof(struct identity, chain));
     ++invoked;
     return TEEC_ERROR_ACCESS_DENIED;
 }
@@ -66,6 +71,10 @@ int main(void)
     expected = EFW_GET_ENROLLMENT_ROOT;
     uint8_t ca[EFW_ROOT_MAX];
     assert(!get_enrollment_root(ca, &size));
-    assert(reads == 3 && opened == 5 && invoked == 5);
+    expected = EFW_GET_TLS_KEY;
+    assert(!get_tls_key(&id, &size));
+    expected = EFW_SIGN_TLS;
+    assert(!sign_tls(fp, fp, sig));
+    assert(reads == 3 && opened == 7 && invoked == 7);
     return 0;
 }

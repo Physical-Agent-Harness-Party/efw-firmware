@@ -195,8 +195,8 @@ static int inputs_for_boot(const struct inputs *in, DiceInputValues *values)
     return DiceHash(NULL, code, sizeof(code), values->code_hash) == kDiceResultOk;
 }
 
-int identity_run(const struct inputs *in, unsigned role, struct result *out,
-                 const uint8_t *fingerprint, const uint8_t *digest)
+static int run_leaf(const struct inputs *in, unsigned role, int key_only, struct result *out,
+                    const uint8_t *fingerprint, const uint8_t *digest)
 {
     static const char tls[] = "efw/dice/leaf/v1/tls";
     static const char challenge[] = "efw/dice/leaf/v1/challenge";
@@ -212,11 +212,18 @@ int identity_run(const struct inputs *in, unsigned role, struct result *out,
     mbedtls_pk_init(&leaf);
     REQUIRE(role == EFW_TLS || role == EFW_CHALLENGE);
     REQUIRE(!!fingerprint == !!digest && inputs_for_boot(in, &v));
-    REQUIRE(key_from_cdi(in->uds, &device) && key_name(&device, device_dn));
-    REQUIRE(enrolled(in, &device, device_dn));
-    REQUIRE(DiceMainFlow(NULL, in->uds, in->uds, &v, sizeof(out->evidence),
-        out->evidence, &out->evidence_len, attest, seal) == kDiceResultOk);
-    REQUIRE(key_from_cdi(attest, &issuer) && key_name(&issuer, issuer_dn));
+    if (key_only) {
+        /* Identical CDIs without generating a DeviceID or any certificate. */
+        REQUIRE(role == EFW_TLS);
+        REQUIRE(DiceMainFlow(NULL, in->uds, in->uds, &v, 0, NULL, NULL,
+                             attest, seal) == kDiceResultOk);
+    } else {
+        REQUIRE(key_from_cdi(in->uds, &device) && key_name(&device, device_dn));
+        REQUIRE(enrolled(in, &device, device_dn));
+        REQUIRE(DiceMainFlow(NULL, in->uds, in->uds, &v, sizeof(out->evidence),
+            out->evidence, &out->evidence_len, attest, seal) == kDiceResultOk);
+        REQUIRE(key_from_cdi(attest, &issuer) && key_name(&issuer, issuer_dn));
+    }
     REQUIRE(DiceKdf(NULL, sizeof(seed), attest, sizeof(attest), v.authority_hash,
         sizeof(v.authority_hash), (const uint8_t *)label, strlen(label), seed) == kDiceResultOk);
     REQUIRE(SetupKeyPair(seed, &leaf) == kDiceResultOk);
@@ -225,9 +232,14 @@ int identity_run(const struct inputs *in, unsigned role, struct result *out,
     REQUIRE(!mbedtls_ecp_point_write_binary(&ec->grp, &ec->Q, MBEDTLS_ECP_PF_UNCOMPRESSED,
         &n, out->id.point, sizeof(out->id.point)) && n == sizeof(out->id.point));
     out->size = offsetof(struct identity, chain);
-    REQUIRE(issue(out, &issuer, issuer_dn, &leaf, role == EFW_TLS ? "CN=tls" : "CN=challenge", role));
-    REQUIRE(issue(out, &device, device_dn, &issuer, issuer_dn, 0));
-    REQUIRE(append(out, in->device, in->device_len));
+    if (key_only) {
+        REQUIRE(!mbedtls_sha256(out->id.point, n, out->id.fingerprint, 0));
+    } else {
+        REQUIRE(issue(out, &issuer, issuer_dn, &leaf,
+                      role == EFW_TLS ? "CN=tls" : "CN=challenge", role));
+        REQUIRE(issue(out, &device, device_dn, &issuer, issuer_dn, 0));
+        REQUIRE(append(out, in->device, in->device_len));
+    }
     if (digest) {
         REQUIRE(!memcmp(fingerprint, out->id.fingerprint, 32));
         REQUIRE(leaf_sign(ec, digest, out->signature));
@@ -243,4 +255,16 @@ done:
     if (!ok)
         memset(out, 0, sizeof(*out));
     return ok;
+}
+
+int tls_key_run(const struct inputs *in, struct result *out,
+                const uint8_t *fingerprint, const uint8_t *digest)
+{
+    return run_leaf(in, EFW_TLS, 1, out, fingerprint, digest);
+}
+
+int identity_run(const struct inputs *in, unsigned role, struct result *out,
+                 const uint8_t *fingerprint, const uint8_t *digest)
+{
+    return run_leaf(in, role, 0, out, fingerprint, digest);
 }

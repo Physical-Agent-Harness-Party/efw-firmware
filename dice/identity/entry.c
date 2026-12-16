@@ -89,9 +89,10 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
     const struct enrollment *cert = session;
     if (cmd == EFW_GET_DEVICE_CSR || cmd == EFW_GET_ENROLLMENT_ROOT)
         return enrollment_request(cmd, types, p);
-    if (cmd != EFW_GET_IDENTITY && cmd != EFW_SIGN_DIGEST && cmd != EFW_GET_EVIDENCE)
+    int key_only = cmd == EFW_GET_TLS_KEY || cmd == EFW_SIGN_TLS;
+    if (!key_only && cmd != EFW_GET_IDENTITY && cmd != EFW_SIGN_DIGEST && cmd != EFW_GET_EVIDENCE)
         return TEE_ERROR_NOT_SUPPORTED;
-    int sign = cmd == EFW_SIGN_DIGEST;
+    int sign = cmd == EFW_SIGN_DIGEST || cmd == EFW_SIGN_TLS;
     int evidence = cmd == EFW_GET_EVIDENCE;
     uint32_t required = evidence ?
         TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_INPUT, TEE_PARAM_TYPE_MEMREF_INPUT,
@@ -100,7 +101,7 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
                         TEE_PARAM_TYPE_MEMREF_INPUT, TEE_PARAM_TYPE_MEMREF_OUTPUT) :
         TEE_PARAM_TYPES(TEE_PARAM_TYPE_VALUE_INPUT, TEE_PARAM_TYPE_MEMREF_OUTPUT,
                         TEE_PARAM_TYPE_NONE, TEE_PARAM_TYPE_NONE);
-    if (types != required || p[0].value.b ||
+    if (types != required || p[0].value.b || (key_only && (cert || p[0].value.a != EFW_TLS)) ||
         (p[0].value.a != EFW_TLS && p[0].value.a != EFW_CHALLENGE))
         return TEE_ERROR_BAD_PARAMETERS;
     TEE_Param *dest = &p[sign ? 3 : evidence ? 2 : 1];
@@ -124,19 +125,28 @@ TEE_Result TA_InvokeCommandEntryPoint(void *session, uint32_t cmd, uint32_t type
         rc = TEE_ERROR_BAD_STATE;
         goto done;
     }
-    if (!authorize_identity(&in))
+    if (key_only) {
+        if (!authorize_tls_key(&in))
+            goto done;
+    } else {
+        if (!authorize_identity(&in) || !cert)
+            goto done;
+        in.device = cert->der;
+        in.device_len = cert->size;
+    }
+    if (!derive_uds(in.uds))
         goto done;
-    if (!cert || !derive_uds(in.uds))
-        goto done;
-    in.device = cert->der;
-    in.device_len = cert->size;
     out = TEE_Malloc(sizeof(*out), 0);
     if (!out) {
         rc = TEE_ERROR_OUT_OF_MEMORY;
         goto done;
     }
-    if (!identity_run(&in, p[0].value.a, out, sign ? fp : NULL, sign ? digest : NULL))
+    if (key_only) {
+        if (!tls_key_run(&in, out, sign ? fp : NULL, sign ? digest : NULL))
+            goto done;
+    } else if (!identity_run(&in, p[0].value.a, out, sign ? fp : NULL, sign ? digest : NULL)) {
         goto done;
+    }
     size_t n = sign ? sizeof(out->signature) : out->size;
     const void *data = sign ? (void *)out->signature : (void *)&out->id;
     if (evidence) {

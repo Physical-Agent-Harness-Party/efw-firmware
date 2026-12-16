@@ -52,6 +52,38 @@ def check_anchor(elf, expected):
     print("Enrollment CA DER SHA256", digest or "unconfigured")
 
 
+def check_gates(runtime, elf, lab_identity, expected):
+    symbols = {s.split()[-1]: int(s.split()[0], 16)
+               for s in (runtime / "symbols").read_text().splitlines()
+               if " T " in s or " t " in s}
+    gates = {"gate.asm": "authorize_identity"}
+    if expected or (runtime / "enrollment.asm").exists():
+        gates["enrollment.asm"] = "authorize_enrollment"
+    if "authorize_tls_key" in symbols:
+        gates["tls_key.asm"] = "authorize_tls_key"
+    elif lab_identity:
+        require(expected, "Older lab TA requires an enrollment CA")
+    ph = struct.unpack_from("<Q", elf, 32)[0]
+    stride, count = struct.unpack_from("<HH", elf, 54)
+    headers = [struct.unpack_from("<IIQQQQ", elf, ph + n * stride) for n in range(count)]
+    for name, symbol in gates.items():
+        gate = re.findall(rb"^\s*[0-9a-f]+:\s+([0-9a-f]+)", (runtime / name).read_bytes(), re.M)
+        addr = symbols[symbol]
+        words = [0x52800000, 0xd65f03c0]  # return false
+        if lab_identity:
+            # TLS checks the locked record directly. Enrollment also needs a pinned CA.
+            key_only = symbol == "authorize_tls_key"
+            target = symbols["valid_boot_record" if key_only else "permitted"]
+            words = [0x91008001, 0x91018000] if key_only else []
+            delta = target - (addr + 4 * len(words))
+            words.append(0x14000000 | ((delta // 4) & 0x3ffffff))
+        encoded = struct.pack(f"<{len(words)}I", *words)
+        offsets = [o + addr - v for t, flags, o, v, _, size in headers
+                   if t == 1 and flags & 1 and v <= addr and addr + len(encoded) <= v + size]
+        require(len(offsets) == 1 and elf[offsets[0]:offsets[0]+len(encoded)] == encoded and
+                [int(op, 16) for op in gate] == words, "Invalid authorization gate " + name)
+
+
 def audit(lab, stock, work, expected=None, lab_identity=False):
     extract(lab / "signed/update.img", work)
     runtime = lab / "runtime"
@@ -63,28 +95,7 @@ def audit(lab, stock, work, expected=None, lab_identity=False):
     elf = (runtime / "2cd310e8-1841-4915-b98c-a87e4794a2dd.stripped.elf").read_bytes()
     require(raw == (lab / "tee-raw.bin").read_bytes() and raw.count(elf) == 1, "Early TA")
     check_anchor(elf, expected)
-    gates = ["gate.asm"]
-    if expected or (runtime / "enrollment.asm").exists():
-        gates.append("enrollment.asm")
-    for name in gates:
-        gate = re.findall(rb"^\s*[0-9a-f]+:\s+([0-9a-f]+)", (runtime / name).read_bytes(), re.M)
-        if lab_identity:
-            require(expected and len(gate) == 1 and b"<permitted>" in (runtime / name).read_bytes(),
-                    "Missing lab authorization " + name)
-            symbols = {s.split()[-1]: int(s.split()[0], 16)
-                       for s in (runtime / "symbols").read_text().splitlines()
-                       if " T " in s or " t " in s}
-            addr = symbols["authorize_identity" if name == "gate.asm" else "authorize_enrollment"]
-            branch = 0x14000000 | (((symbols["permitted"] - addr) // 4) & 0x3ffffff)
-            ph = struct.unpack_from("<Q", elf, 32)[0]
-            stride, count = struct.unpack_from("<HH", elf, 54)
-            headers = [struct.unpack_from("<IIQQQQ", elf, ph + n * stride) for n in range(count)]
-            offsets = [o + addr - v for t, flags, o, v, _, size in headers
-                       if t == 1 and flags & 1 and v <= addr and addr + 4 <= v + size]
-            require(len(offsets) == 1 and struct.unpack_from("<I", elf, offsets[0])[0] ==
-                    int(gate[0], 16) == branch, "Invalid lab gate branch")
-        else:
-            require(gate == [b"52800000", b"d65f03c0"], "Authorization gate " + name)
+    check_gates(runtime, elf, lab_identity, expected)
     rootfs = work / "rootfs"
     boot = owner.unpack_fit(work / "boot", owner.LINUX, scratch=work)
     owner.verity(boot["ramdisk"], rootfs)

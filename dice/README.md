@@ -1,11 +1,17 @@
 # Hardware-backed DICE and OpenSSL on RK3588
 
-The lab firmware derives a stable DeviceID from the board's hardware
-unique key (HUK). Applications use separate TLS and challenge keys through
-OpenSSL and PKCS#11. Private keys stay inside OP-TEE.
+The lab firmware derives a P-256 TLS key from the board’s hardware unique
+key (HUK), firmware measurements and owner digest. OpenSSL can use it
+through PKCS#11 without DeviceID enrollment. Private keys stay inside OP-TEE.
+
+The firewall uses its application CA for TLS. It does not verify a DICE
+chain or boot evidence yet. DeviceID enrollment enables the optional DICE
+chain, attestation evidence and a separate challenge key. Integrating these
+checks into the firewall is future work.
 
 **Board `49bb4dccb88f6d4d` is already provisioned.** Leave its HUK intact.
-The installed lab image has no OTP writer. It assumes trusted early boot
+The installed December 15 image still requires DeviceID enrollment for TLS.
+It has no OTP writer. It assumes trusted early boot
 firmware. BootROM enforcement and hardware isolation remain unverified.
 
 ## Choose a workflow
@@ -13,6 +19,7 @@ firmware. BootROM enforcement and hardware isolation remain unverified.
 | Goal | Start here |
 | --- | --- |
 | Use an application that expects PEM files | [Generate cert.pem and key.pem](../README.md#use-dice-with-openssl) |
+| Enable application TLS signing | [Build without an enrollment CA](#enable-tls-signing) |
 | Use the enrolled board | [OpenSSL commands](#application-usage-on-the-enrolled-board) and [TLS peer verification](#verify-a-connected-tls-client) |
 | Repeat the hardware test | [Pinned build, results and limitations](#physical-dice-test-on-2026-12-15) |
 | Build lab firmware | [Prepare a profile 06 bundle](../README.md#build-your-first-image), then [build read-only firmware](#read-only-otp-boot-test) |
@@ -139,23 +146,28 @@ new signed build. Omitting the option leaves the TA without a trusted
 enrollment issuer. Both variants keep enrollment and signing disabled.
 The signing owner and enrollment CA serve separate roles.
 
-For hardware evaluation under physical control, add `--lab-identity` to
-the configured command and to the image audit below. This separate opt-in
-requires both authority inputs. It trusts the installed early boot firmware
-and permits the identity TA to request its HUK-derived secret only after
-the measurement PTA returns a locked, owner-bound normal boot. The
-firmware remains OTP read-only. An unavailable HUK prevents enrollment.
-There is no software key fallback. A substituted bootloader or secure
-world invalidates this development trust model. Never treat these lab
-credentials as production proof of secure boot.
+### Enable TLS signing
 
-For a board with an existing HUK, build the enabled variant with the
-public enrollment root and the authenticated firmware owner digest.
+For an already provisioned board in a physically controlled lab, use
+the authenticated [owner digest](#bind-an-owner-public-key).
 
 ```sh
 ./efw dice firmware --identity-runtime --lab-identity \
-    --owner-spki-sha512 "$OWNER_SPKI_SHA512" --enrollment-ca enrollment-ca.der
+    --owner-spki-sha512 "$OWNER_SPKI_SHA512"
 ```
+
+This build can sign application CSRs and TLS handshakes without an
+enrollment CA or `/userdata/efw/device.der`. Adding
+`--enrollment-ca enrollment-ca.der` enables the optional DeviceID
+enrollment workflow. Installing a valid DeviceID certificate enables
+DICE certificate export, evidence and challenge signing. Enrollment
+alone does not change the TLS key for identical boot inputs.
+
+Both variants assume trusted early firmware. The TA requests the
+HUK-derived secret only after the measurement PTA returns a locked,
+owner-bound normal boot. Firmware remains OTP read-only. An unavailable
+HUK prevents signing. There is no software fallback. A substituted
+bootloader or secure world invalidates this development trust model.
 
 Use the printed lab bundle and pin with the same signing and verification
 commands above. For an additional offline check, set `LAB_NAME` to the
@@ -168,7 +180,8 @@ second path to the original profile 06 bundle if needed.
 containers/run python3 tests/runtime_image.py "/work/output/$LAB_NAME" /work/output/profile-06/owner
 ```
 
-For a configured build, append `--enrollment-ca-sha256 "$CA_SHA256"` to
+For either signing-enabled build, append `--lab-identity`.
+For a build with an enrollment CA, also append `--enrollment-ca-sha256 "$CA_SHA256"` to
 the audit command. Use the independently trusted lowercase DER digest.
 The check rejects a missing or different pin on a configured image.
 
@@ -181,9 +194,9 @@ The target's `/efw/bin/openssl` uses OpenSSL 3.5.10, the default provider
 and pkcs11-provider 1.3.0 via `/efw/etc/openssl.cnf`. The PKCS#11 module
 uses OP-TEE only. Without `--lab-identity`, the TA denies credential
 requests even with a configured CA. In that configuration, expect
-`/efw/bin/efw-dice-denial` to confirm seven denials and
+`/efw/bin/efw-dice-denial` to confirm that all credential commands are denied and
 `/efw/bin/efw-dice-status` to report the boot record and owner digest.
-With `--lab-identity`, follow the [enrollment steps](#issue-a-deviceid-certificate-offline).
+Follow the [enrollment steps](#issue-a-deviceid-certificate-offline) only for DICE certificates and evidence.
 
 ### Historical runtime checks
 
@@ -532,8 +545,9 @@ certificate reader `efw-dice-certs`. Both link the OP-TEE client directly.
 Neither has a software signing fallback. The build checks their link maps
 and symbols. These artifacts are separate from the firmware image.
 The 4.11 measurement image lacks the identity TA and the OpenSSL command.
-The module exposes no token when either leaf is unavailable. The reader
-exits with an error in that case.
+The module exposes a token when the TLS public key is available.
+Without valid enrollment it lists just the TLS key pair. The certificate
+reader rejects requests for the unavailable chain or evidence.
 
 ### Application usage on the enrolled board
 
@@ -548,9 +562,10 @@ the operation fail if the token is unavailable. Repeating the command
 references the same key for the same measured identity. Regenerate both
 files if a firmware update changes that identity.
 
-The December 15 lab image predates this provider option. On updated
+The December 15 lab image predates this provider option and requires enrollment. On updated
 firmware, [the CLI test](../tests/dice_cli.sh) checks both key types,
-the original chain, self-signing and CSR generation.
+self-signing and CSR generation. Run it with no argument on an unenrolled
+board or pass `enrolled` to require the original chain.
 
 ### Certificate options
 
@@ -558,7 +573,7 @@ The README's `openssl req -new -x509` creates a self-signed certificate.
 To use a different issuer, keep the first command and choose one of the
 following for the second.
 
-**Original DICE chain.** Export the enrolled TLS client certificate and
+**Original DICE chain (requires enrollment).** Export the enrolled TLS client certificate and
 its intermediates, leaf first. The root is omitted. OpenSSL 3.5 appends
 a count after the PEM blocks, which its PEM reader ignores.
 
@@ -585,7 +600,7 @@ openssl s_client -tls1_3 -connect "${HOST}:443" -verify_hostname "$HOST" \
     -verify_return_error -CAfile server-ca.pem -cert cert.pem -key key.pem
 ```
 
-Use the other key to sign an application challenge.
+On an enrolled board, use the separate challenge key to sign an application challenge.
 
 ```sh
 openssl dgst -sha256 -sign 'pkcs11:token=EFW-DICE;object=challenge;type=private' \
@@ -600,7 +615,12 @@ its policy. The verifier must check the chain, role and boot identity.
 
 ### Trusted application contract
 
-`pkcs11/identity.h` defines the identity TA UUID and five commands.
+`pkcs11/identity.h` defines the identity TA UUID and seven commands.
+
+GET_TLS_KEY returns the SHA-256 digest of the uncompressed public point
+followed by the 65-byte point. SIGN_TLS takes that digest and a 32-byte
+message digest, and returns the 64-byte ECDSA signature. Both take the TLS
+role in field A, zero in field B and no session certificate.
 
 GET_ENROLLMENT_ROOT takes one output memory reference. The TA requires
 a locked, owner-bound record from the measurement PTA before returning
@@ -665,7 +685,7 @@ authorization checks closed, so it cannot enroll or use this certificate.
 
 ### Install the public DeviceID certificate
 
-For leaf operations the OP-TEE client reads the public DeviceID
+For enrolled operations the OP-TEE client reads the public DeviceID
 certificate from `/userdata/efw/device.der`. This must be one regular,
 nonempty DER file up to 2048 bytes. The reader rejects a symlink at the
 file name. The client passes the certificate as the only input memory
@@ -673,9 +693,10 @@ reference to OpenSession. The TA copies it into private session memory
 and frees the copy on close. Each operation requires a valid certificate
 for the derived DeviceID under the TA's trusted enrollment root. Linux
 cannot supply that root through this interface. A missing certificate
-leaves leaf operations unavailable. CSR generation skips the file entirely.
+prevents DICE certificate and evidence export and challenge signing.
+The TLS key commands and DeviceID CSR generation skip the file entirely.
 
-The three leaf commands take a value input with the role in field A and
+The three enrolled leaf commands take a value input with the role in field A and
 zero in field B.
 
 GET_IDENTITY takes one output buffer containing the 32-byte SHA-256 of the
@@ -715,10 +736,12 @@ invoke the session, an unbound image, or an invalid response stops the
 request before authorization. The client in Linux has no argument for
 boot measurements, owner or UDS.
 
-The default ARM64 TA denies all four credential commands. The opt-in lab
-TA requires a locked, owner-bound normal boot for enrollment and a valid
-DeviceID certificate for leaf operations. It checks the expected leaf
-fingerprint on every signature request.
+The default ARM64 TA denies all credential operations. On the opt-in lab
+build, GET_TLS_KEY and SIGN_TLS accept only the TLS role in a session
+without enrollment data. The TA derives the same measured TLS key using
+Open-DICE without generating certificates. SIGN_TLS checks SHA-256 of the
+uncompressed public point. Enrolled operations retain the separate
+certificate fingerprint and DeviceID checks.
 No command permits exporting private keys, CDIs or issuer handles.
 
 ## Open-DICE identity test
@@ -735,7 +758,8 @@ The two environments have different trust inputs.
   CSR obtained through the TA dispatcher and the certificate reader before
   any device certificate exists. It validates attestation evidence and runs
   the OpenSSL tests with the
-  real Open-DICE-derived keys. Identity lookup, evidence retrieval and
+  real Open-DICE-derived keys. A second build without the enrollment root
+  verifies the same TLS public key and mutual TLS with an application CA. Identity lookup, evidence retrieval and
   signing use the TA command dispatcher. Host doubles provide the locked
   measurement and the system PTA derivation result. This exercises the chain without claiming
   that the inputs came from a physical device. The allocator uses the host
@@ -743,7 +767,7 @@ The two environments have different trust inputs.
 * The ARM64 build uses the OP-TEE TA devkit, excludes the host inputs and
   links `identity/authorize.c`. Authorization always fails. The output in
   `output/dice-identity-*/` includes the signed TA, symbols and disassembly
-  of both authorization decisions. Its disposable signing key is destroyed with the
+  of all three authorization decisions. Its disposable signing key is destroyed with the
   container. The TA is not packaged for deployment.
 
 ### UDS derivation

@@ -15,14 +15,16 @@ echo "PASS rejected system PTA results cleared"
 PYTHONPATH=/src/tests/pkcs11:/src/dice python3 /src/tests/identity/enroll.py
 python3 /src/tests/identity/issuer.py
 # Reuse valid enrollment inputs but link without a configured trust anchor.
-./core-certs tls leaf >/dev/null
+./core-certs tls leaf | openssl x509 -noout -pubkey >expected.pub
 python3 -I /src/dice/identity/anchor.py
-make -s -f /src/tests/identity/host.mk -W identity/anchor.c core-certs
+make -s -f /src/tests/identity/host.mk -W identity/anchor.c core-certs core.so
 rc=0
 ./core-certs tls leaf >unexpected.pem || rc=$?
 test "$rc" -eq 1 && test ! -s unexpected.pem || exit 1
-echo 'PASS no operational identity without an embedded enrollment root'
+echo 'PASS no DICE certificate without an embedded enrollment root'
 rc=0
 ./core-certs device root >unexpected.der || rc=$?
 test "$rc" -eq 1 && test ! -s unexpected.der || exit 1
 echo 'PASS unconfigured root returns item-not-found without output'
+mv device.der previous.der
+PYTHONPATH=/src/tests/pkcs11 python3 /src/tests/identity/key_only.py

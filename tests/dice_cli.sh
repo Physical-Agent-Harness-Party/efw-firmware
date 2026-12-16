@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run on an enrolled DICE image. Only disposable test files are created.
+# Run on a TLS-enabled DICE image. Pass "enrolled" to require the DICE chain.
 set -eu
 unset OPENSSL_CONF LD_LIBRARY_PATH
 umask 077
@@ -12,11 +12,6 @@ openssl genpkey -algorithm EC -propquery provider=pkcs11 -pkeyopt dice:tls -out 
 grep -qx -- '-----BEGIN PKCS#11 PROVIDER URI-----' key.pem
 test "$(stat -c %a key.pem)" = 600
 openssl pkey -in key.pem -pubout -out key.pub
-/efw/bin/efw-dice-certs tls leaf > expected.pem
-openssl x509 -in expected.pem -noout -pubkey -out expected.pub
-cmp expected.pub key.pub
-echo 'PASS DICE reference matches the TLS leaf'
-
 openssl req -new -x509 -key key.pem -subj /CN=rk3588 -days 365 -out cert.pem
 openssl x509 -in cert.pem -noout -pubkey -out self.pub
 cmp key.pub self.pub
@@ -28,13 +23,22 @@ cmp key.pub request.pub
 echo 'PASS self-signed certificate and CSR'
 
 openssl storeutl -certs -out cert.pem 'pkcs11:token=EFW-DICE;object=tls;type=cert'
-/efw/bin/efw-dice-certs tls intermediates >> expected.pem
-# OpenSSL storeutl appends a count after the PEM blocks.
-sed '${/^Total found: [0-9]*$/d;}' cert.pem > actual.pem
-cmp expected.pem actual.pem
-openssl x509 -in cert.pem -noout -pubkey -out chain.pub
-cmp key.pub chain.pub
-echo 'PASS original DICE chain'
+if [ "${1:-}" = enrolled ]; then
+    /efw/bin/efw-dice-certs tls leaf > expected.pem
+    /efw/bin/efw-dice-certs tls intermediates >> expected.pem
+    # OpenSSL storeutl appends a count after the PEM blocks.
+    sed '${/^Total found: [0-9]*$/d;}' cert.pem > actual.pem
+    cmp expected.pem actual.pem
+    openssl x509 -in cert.pem -noout -pubkey -out chain.pub
+    cmp key.pub chain.pub
+    echo 'PASS original DICE chain'
+else
+    if grep -q 'BEGIN CERTIFICATE' cert.pem || /efw/bin/efw-dice-certs tls evidence > evidence.der; then
+        echo 'Unexpected DICE certificate or evidence without enrollment' >&2
+        exit 1
+    fi
+    echo 'PASS TLS signing without a DICE chain'
+fi
 
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out software.pem
 grep -qx -- '-----BEGIN PRIVATE KEY-----' software.pem

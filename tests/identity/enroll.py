@@ -9,8 +9,9 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from interop import exercise, issue, mutual_tls, run
+from interop import config, exercise, issue, mutual_tls, run, uri
 from verify_peer import verify_tls_peer
+from key_only import without_enrollment
 
 DICE = x509.ObjectIdentifier("1.3.6.1.4.1.11129.2.1.24")
 BINDING = x509.ObjectIdentifier("2.25.59581949358681074320932904467845915357.1")
@@ -90,21 +91,36 @@ assert not Path("device.der").exists()
 trusted = Path("root.der").read_bytes()
 assert get("device", "root") == trusted
 seed = Path("uds").read_bytes()
+
+
+def reject_tls(**env):
+    failed = subprocess.run(["openssl", "req", "-new", "-key", uri("tls"), "-subj", "/CN=test"],
+                            env={**os.environ, **env, "OPENSSL_CONF": config("core")},
+                            capture_output=True, timeout=10)
+    assert failed.returncode and not failed.stdout
+
+
 for missing in (None, bytes(32), seed[:-1]):
     if missing is None:
         Path("uds").unlink()
     else:
         Path("uds").write_bytes(missing)
     assert get("device", "root") == trusted
+    reject_tls()
     failed = subprocess.run(["./core-certs", "device", "csr"], capture_output=True)
     assert failed.returncode == 1 and not failed.stdout
 Path("uds").write_bytes(seed)
+before = x509.load_pem_x509_csr(without_enrollment())
+Path("device.der").write_bytes(b"invalid")
+assert spki(x509.load_pem_x509_csr(without_enrollment())) == spki(before)
+Path("device.der").unlink()
 device = enroll()
 assert spki(x509.load_der_x509_csr(get("device", "csr"))) == spki(device)
 print("PASS DeviceID CSR before enrollment, signature, stable key and missing UDS rejection", flush=True)
 assert subprocess.check_output(["./core-certs", "device", "root"],
                                env={**os.environ, "EFW_TEST_UDS": "forbidden"}) == trusted
 for fault in ("open", "invoke", "short", "long"):
+    reject_tls(EFW_TEST_UDS=fault)
     for args in (("device", "csr"), ("tls", "leaf"), ("challenge", "evidence")):
         failed = subprocess.run(["./core-certs", *args], capture_output=True,
                                 env={**os.environ, "EFW_TEST_UDS": fault})
@@ -112,6 +128,7 @@ for fault in ("open", "invoke", "short", "long"):
 print("PASS public root skips derivation and failed system PTA replies release no output", flush=True)
 for fault in ("open", "invoke", "pending", "disabled", "reserved", "unbound", "oversize"):
     setting = "EFW_TEST_OPEN_FAIL" if fault == "open" else "EFW_TEST_STATUS"
+    reject_tls(**{setting: fault, "EFW_TEST_UDS": "forbidden"})
     for args in (("tls", "leaf"), ("device", "csr"), ("device", "root")):
         failed = subprocess.run(["./core-certs", *args], capture_output=True,
                                 env={**os.environ, setting: fault, "EFW_TEST_UDS": "forbidden"})
@@ -141,6 +158,8 @@ for role in ("challenge", "tls"):
     run("verify", "-CAfile", "root.pem", "-untrusted", "intermediates.pem", "leaf.pem")
     run("x509", "-in", "leaf.pem", "-noout", "-pubkey", "-out", role + ".pub")
     Path(role + ".der").write_bytes(cert.public_bytes(serialization.Encoding.DER))
+assert spki(before) == spki(x509.load_der_x509_certificate(Path("tls.der").read_bytes()))
+print("PASS same TLS key before, during invalid and after valid enrollment")
 assert Path("tls.pub").read_bytes() != Path("challenge.pub").read_bytes()
 print("PASS enrolled DeviceID, evidence signature and claims, TLS issuer binding and role keys", flush=True)
 

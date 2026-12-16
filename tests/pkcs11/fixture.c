@@ -40,38 +40,48 @@ static size_t entry(uint8_t *out, const char *label)
     return n + 2;
 }
 
-int get_identity(unsigned role, struct identity *id, size_t *size)
+static int public_point(unsigned role, struct identity *id, const uint8_t *der, size_t len)
 {
-    if (role != EFW_TLS && role != EFW_CHALLENGE)
-        return 0;
-    size_t a = entry(id->chain, name(role));
-    size_t b = entry(id->chain + a, "issuer");
-    if (!a || !b)
-        return 0;
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     if (!ctx)
         return 0;
     EVP_PKEY *key = read_key(ctx, role);
     size_t n = 0;
     int ok = key && EVP_PKEY_get_octet_string_param(key, "pub", id->point, 65, &n) &&
-             n == 65 && EVP_Q_digest(ctx, "SHA256", NULL, id->chain + 2, a - 2,
-                                     id->fingerprint, NULL);
+             n == 65 && EVP_Q_digest(ctx, "SHA256", NULL, der ? der : id->point,
+                                     der ? len : n, id->fingerprint, NULL);
     EVP_PKEY_free(key);
     OSSL_LIB_CTX_free(ctx);
-    *size = offsetof(struct identity, chain) + a + b;
     return ok;
+}
+
+int get_tls_key(struct identity *id, size_t *size)
+{
+    *size = offsetof(struct identity, chain);
+    return public_point(EFW_TLS, id, NULL, 0);
+}
+
+int mismatched_point;
+
+int get_identity(unsigned role, struct identity *id, size_t *size)
+{
+    if (role != EFW_TLS && role != EFW_CHALLENGE)
+        return 0;
+    size_t a = entry(id->chain, name(role));
+    size_t b = entry(id->chain + a, "issuer");
+    if (!a || !b || !public_point(role, id, id->chain + 2, a - 2))
+        return 0;
+    if (mismatched_point && role == EFW_TLS)
+        id->point[1] ^= 1;
+    *size = offsetof(struct identity, chain) + a + b;
+    return 1;
 }
 
 unsigned signatures;
 
-int sign_digest(unsigned role, const uint8_t fingerprint[32],
-                const uint8_t digest[32], uint8_t raw[64])
+static int fixture_sign(unsigned role, const uint8_t digest[32], uint8_t raw[64])
 {
     ++signatures;
-    struct identity id;
-    size_t size = 0;
-    if (!get_identity(role, &id, &size) || memcmp(id.fingerprint, fingerprint, 32))
-        return 0;
     OSSL_LIB_CTX *ctx = OSSL_LIB_CTX_new();
     if (!ctx)
         return 0;
@@ -90,6 +100,23 @@ int sign_digest(unsigned role, const uint8_t fingerprint[32],
     EVP_PKEY_free(key);
     OSSL_LIB_CTX_free(ctx);
     return ok;
+}
+
+int sign_tls(const uint8_t fingerprint[32], const uint8_t digest[32], uint8_t raw[64])
+{
+    struct identity id;
+    size_t size;
+    return get_tls_key(&id, &size) && !memcmp(id.fingerprint, fingerprint, 32) &&
+           fixture_sign(EFW_TLS, digest, raw);
+}
+
+int sign_digest(unsigned role, const uint8_t fingerprint[32],
+                const uint8_t digest[32], uint8_t raw[64])
+{
+    struct identity id;
+    size_t size;
+    return get_identity(role, &id, &size) && !memcmp(id.fingerprint, fingerprint, 32) &&
+           fixture_sign(role, digest, raw);
 }
 
 /* The generic PKCS#11 fixture has no DICE attestation. */

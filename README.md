@@ -13,8 +13,19 @@ from ATK. The SDK, toolchains, signing keys and firmware images stay local.
 
 ## Use DICE with OpenSSL
 
-On an [enrolled board with the DICE runtime](dice/README.md#application-usage-on-the-enrolled-board),
-create `key.pem`, then choose one of the two commands below.
+**Current limitation.** The firewall uses DICE only to derive the
+hardware-bound TLS key. OP-TEE signs with that key, and the firewall CA
+issues the gateway certificate. The firewall does not use the DICE
+certificate chain, so peers cannot verify the board’s boot measurements
+through TLS. A future release should verify the DICE chain and attestation
+evidence against an approved firmware policy.
+
+On a HUK-provisioned board running the [TLS-enabled lab firmware](dice/README.md#enable-tls-signing),
+the firewall’s `--secure` workflow handles the CSR and certificate automatically.
+No DeviceID enrollment is required. The older December 15 image still
+requires enrollment until you update it.
+
+For manual OpenSSL use, create `key.pem` and choose one of the two options below.
 
 ### Create the DICE key reference
 
@@ -43,7 +54,7 @@ openssl req -new -key key.pem -subj /CN=rk3588 -out request.csr
 Send `request.csr` to the CA and save the issued certificate as `cert.pem`.
 
 With either option, use `cert.pem` and `key.pem` together with the firmware’s
-OpenSSL. You can also [export the original DICE certificate chain](dice/README.md#certificate-options).
+OpenSSL. Enrolled boards can also [export the original DICE certificate chain](dice/README.md#certificate-options).
 
 ## Build your first image
 

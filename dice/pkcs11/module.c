@@ -32,24 +32,31 @@ static struct session *lookup(CK_SESSION_HANDLE handle)
     return NULL;
 }
 
-static int load(unsigned role)
+/* Enrollment adds certificate and challenge objects. It never supplies the
+ * TLS signing fingerprint, which is bound to the public point alone. */
+static void load_enrollment(void)
 {
-    struct identity *id = &ids[role - 1];
-    size_t size = 0;
-    if (!get_identity(role, id, &size) || !valid_chain(id, size))
-        return 0;
-    if (role == EFW_TLS) {
-        size_t pos = 2 + chain_entry_size(id->chain);
-        unsigned count = 0;
-        while (pos < size - offsetof(struct identity, chain)) {
-            if (count == sizeof(issuers) / sizeof(issuers[0]))
-                return 0;
-            issuers[count++] = id->chain + pos;
-            pos += 2 + chain_entry_size(id->chain + pos);
-        }
-        object_count = ROLE_OBJECTS + count;
+    struct identity enrolled;
+    size_t size = 0, challenge_size = 0;
+    if (!get_identity(EFW_TLS, &enrolled, &size) || !valid_chain(&enrolled, size) ||
+        memcmp(ids[0].point, enrolled.point, sizeof(enrolled.point)) ||
+        !get_identity(EFW_CHALLENGE, &ids[1], &challenge_size) ||
+        !valid_chain(&ids[1], challenge_size) ||
+        !memcmp(enrolled.point, ids[1].point, sizeof(enrolled.point)) ||
+        !memcmp(enrolled.fingerprint, ids[1].fingerprint, sizeof(enrolled.fingerprint)))
+        return;
+
+    size -= offsetof(struct identity, chain);
+    memcpy(ids[0].chain, enrolled.chain, size);
+    size_t pos = 2 + chain_entry_size(ids[0].chain);
+    unsigned count = 0;
+    while (pos < size) {
+        if (count == sizeof(issuers) / sizeof(issuers[0]))
+            return;
+        issuers[count++] = ids[0].chain + pos;
+        pos += 2 + chain_entry_size(ids[0].chain + pos);
     }
-    return 1;
+    object_count = ROLE_OBJECTS + count;
 }
 
 static CK_RV impl_Initialize(CK_VOID_PTR arg)
@@ -65,9 +72,13 @@ static CK_RV impl_Initialize(CK_VOID_PTR arg)
         if (!(a->flags & CKF_OS_LOCKING_OK))
             return CKR_CANT_LOCK;
     }
-    present = load(EFW_TLS) && load(EFW_CHALLENGE) &&
-              memcmp(ids[0].point, ids[1].point, 65) &&
-              memcmp(ids[0].fingerprint, ids[1].fingerprint, 32);
+    size_t size = 0;
+    present = get_tls_key(&ids[0], &size) && size == offsetof(struct identity, chain) &&
+              ids[0].point[0] == 4;
+    if (present) {
+        object_count = 2;
+        load_enrollment();
+    }
     initialized = 1;
     return CKR_OK;
 }
@@ -78,6 +89,8 @@ static CK_RV impl_Finalize(CK_VOID_PTR reserved)
         return CKR_ARGUMENTS_BAD;
     memset(sessions, 0, sizeof(sessions));
     memset(ids, 0, sizeof(ids));
+    memset(issuers, 0, sizeof(issuers));
+    object_count = 0;
     initialized = present = 0;
     return CKR_OK;
 }
@@ -375,7 +388,7 @@ static CK_RV impl_SignInit(CK_SESSION_HANDLE h, CK_MECHANISM_PTR m, CK_OBJECT_HA
         return CKR_MECHANISM_INVALID;
     if (m->pParameter || m->ulParameterLen)
         return CKR_MECHANISM_PARAM_INVALID;
-    if (key != 1 && key != 4)
+    if (key > object_count || (key != 1 && key != 4))
         return CKR_KEY_HANDLE_INVALID;
     s->signing = key == 1 ? EFW_TLS : EFW_CHALLENGE;
     return CKR_OK;
@@ -399,7 +412,9 @@ static CK_RV impl_Sign(CK_SESSION_HANDLE h, CK_BYTE_PTR digest, CK_ULONG len,
         return signature ? CKR_BUFFER_TOO_SMALL : CKR_OK;
     }
     uint8_t raw[64];
-    if (!sign_digest(role, ids[role-1].fingerprint, digest, raw))
+    int ok = role == EFW_TLS ? sign_tls(ids[0].fingerprint, digest, raw) :
+                               sign_digest(role, ids[1].fingerprint, digest, raw);
+    if (!ok)
         return CKR_DEVICE_ERROR;
     memcpy(signature, raw, sizeof(raw));
     *size = sizeof(raw);

@@ -4,6 +4,30 @@
 #include <pkcs11.h>
 #include "chain.h"
 extern unsigned signatures;
+extern int mismatched_point;
+
+static void check_key_only(CK_FUNCTION_LIST_PTR f)
+{
+    CK_SESSION_HANDLE session;
+    CK_OBJECT_HANDLE objs[8];
+    CK_ULONG count = 0;
+    assert(f->C_Initialize(NULL) == CKR_OK);
+    assert(f->C_OpenSession(1, CKF_SERIAL_SESSION, NULL, NULL, &session) == CKR_OK);
+    assert(f->C_FindObjectsInit(session, NULL, 0) == CKR_OK);
+    assert(f->C_FindObjects(session, objs, 8, &count) == CKR_OK && count == 2);
+    assert(objs[0] == 1 && objs[1] == 2);
+    assert(f->C_FindObjectsFinal(session) == CKR_OK);
+    CK_ATTRIBUTE cert = {CKA_VALUE, NULL, 0};
+    assert(f->C_GetAttributeValue(session, 3, &cert, 1) == CKR_OBJECT_HANDLE_INVALID);
+    assert(f->C_GetAttributeValue(session, 7, &cert, 1) == CKR_OBJECT_HANDLE_INVALID);
+    CK_MECHANISM m = {CKM_ECDSA, NULL, 0};
+    assert(f->C_SignInit(session, &m, 4) == CKR_KEY_HANDLE_INVALID);
+    assert(f->C_SignInit(session, &m, 1) == CKR_OK);
+    CK_BYTE sig[64], digest[32] = {0};
+    count = sizeof(sig);
+    assert(f->C_Sign(session, digest, 32, sig, &count) == CKR_OK && count == sizeof(sig));
+    assert(f->C_Finalize(NULL) == CKR_OK);
+}
 
 int main(void)
 {
@@ -59,19 +83,26 @@ int main(void)
     assert(!signatures);
     assert(f->C_Sign(a, digest, 32, buf, &count) == CKR_OK && signatures == 1);
     assert(f->C_SignInit(a, &m, 1) == CKR_OK);
-    assert(!rename("tls.der", "saved.der"));
-    assert(!rename("challenge.der", "tls.der"));
+    assert(!rename("tls.key", "saved.key"));
+    assert(!rename("challenge.key", "tls.key"));
     assert(f->C_Sign(a, digest, 32, buf, &count) == CKR_DEVICE_ERROR);
-    assert(!rename("tls.der", "challenge.der"));
-    assert(!rename("saved.der", "tls.der"));
+    assert(!rename("tls.key", "challenge.key"));
+    assert(!rename("saved.key", "tls.key"));
     assert(f->C_CloseSession(a) == CKR_OK);
     assert(f->C_CloseSession(b) == CKR_OK);
     assert(f->C_Finalize(NULL) == CKR_OK);
     assert(!rename("issuer.der", "saved.der"));
+    check_key_only(f);
+    assert(!rename("saved.der", "issuer.der"));
+    mismatched_point = 1;
+    check_key_only(f);
+    mismatched_point = 0;
+    assert(!rename("tls.key", "saved.key"));
     assert(f->C_Initialize(NULL) == CKR_OK);
     assert(f->C_GetSlotList(CK_TRUE, NULL, &count) == CKR_OK && count == 0);
     assert(f->C_OpenSession(1, CKF_SERIAL_SESSION, NULL, NULL, &a) == CKR_TOKEN_NOT_PRESENT);
     assert(f->C_Finalize(NULL) == CKR_OK);
-    assert(!rename("saved.der", "issuer.der"));
+    assert(!rename("saved.key", "tls.key"));
+    puts("PASS TLS key-only signing, no certificate or challenge objects after missing or mismatched enrollment");
     puts("PASS session isolation, key attributes, leaf, stale identity, absent token and sign sizing");
 }
