@@ -12,7 +12,7 @@ firmware. BootROM enforcement and hardware isolation remain unverified.
 
 | Goal | Start here |
 | --- | --- |
-| Use an application that expects PEM files | [Generate cert.pem and key.pem](#generate-certpem-and-keypem) |
+| Use an application that expects PEM files | [Generate cert.pem and key.pem](../README.md#use-dice-with-openssl) |
 | Use the enrolled board | [OpenSSL commands](#application-usage-on-the-enrolled-board) and [TLS peer verification](#verify-a-connected-tls-client) |
 | Repeat the hardware test | [Pinned build, results and limitations](#physical-dice-test-on-2026-12-15) |
 | Build lab firmware | [Prepare a profile 06 bundle](../README.md#build-your-first-image), then [build read-only firmware](#read-only-otp-boot-test) |
@@ -533,85 +533,6 @@ and symbols. These artifacts are separate from the firmware image.
 The 4.11 measurement image lacks the identity TA and the OpenSSL command.
 The module exposes no token when either leaf is unavailable. The reader
 exits with an error in that case.
-
-### Generate cert.pem and key.pem
-
-Both approaches use the same DICE TLS key. **`key.pem` contains a PKCS#11
-reference.** The private key stays in OP-TEE. Choose one certificate chain.
-
-- **Approach 1** uses the DICE chain for TLS client authentication with a
-  peer that trusts the DICE enrollment root.
-- **Approach 2** uses the application's CA and identity format. Start here
-  for an existing application that loads two PEM files through OpenSSL.
-  The peer sees the application chain and receives no DICE evidence from it.
-
-#### Create key.pem on the enrolled board
-
-Run in a new private directory. The firmware's OpenSSL configuration
-ends in the PKCS#11 provider section. Enable its PEM encoder in a local copy.
-
-```sh
-set -eu
-umask 077
-export PATH="/efw/bin:$PATH"
-export LD_LIBRARY_PATH=/efw/lib
-export OPENSSL_CONF=/efw/etc/openssl.cnf
-cp "$OPENSSL_CONF" encode.cnf
-printf '\npkcs11-module-encode-provider-uri-to-pem = true\npkcs11-module-load-behavior = early\n' >> encode.cnf
-OPENSSL_CONF="$PWD/encode.cnf" openssl pkey \
-    -in 'pkcs11:token=EFW-DICE;object=tls;type=private' -out key.pem
-grep -q '^-----BEGIN PKCS#11 PROVIDER URI-----' key.pem
-```
-
-#### Approach 1 — Export the DICE chain
-
-On the board, put the client certificate first, followed by its intermediates.
-
-```sh
-efw-dice-certs tls leaf > cert.pem
-efw-dice-certs tls intermediates >> cert.pem
-```
-
-#### Approach 2 — Request an application certificate
-
-On the board, sign a certificate signing request (CSR) with `key.pem`.
-The example uses the gateway ID `rk3588`.
-
-```sh
-openssl req -new -sha256 -key key.pem -subj /CN=rk3588 -out gateway.csr
-```
-
-Send only `gateway.csr` to the application CA. On the signing host, use
-the existing application's CA certificate and key. This lab example uses
-a directly trusted RSA CA and the gateway's DNS name for `rk3588`. The
-gateway acts as a client upstream and a server downstream.
-
-```sh
-set -eu
-gateway_hash=$(printf %s rk3588 | sha256sum | cut -c1-48)
-cat > gateway.ext <<EOF_EXT
-basicConstraints=critical,CA:FALSE
-keyUsage=critical,digitalSignature
-extendedKeyUsage=clientAuth,serverAuth
-subjectAltName=DNS:${gateway_hash}.gateway.efw.invalid
-EOF_EXT
-openssl x509 -req -in gateway.csr -CA ca.pem -CAkey ca.key \
-    -CAcreateserial -days 1 -sha256 -extfile gateway.ext -out cert.pem
-```
-
-Return `cert.pem` to the board alongside `key.pem`. Keep `ca.key` on the
-signing host. If the application pins certificates, register the new
-`cert.pem` fingerprint with its peers.
-
-#### Load the files
-
-Launch the application with `LD_LIBRARY_PATH=/efw/lib` and
-`OPENSSL_CONF=/efw/etc/openssl.cnf`. The loader must support the PKCS#11
-provider's PEM format. For a quick check in the same board shell, run
-
-```sh
-python3 -c 'import ssl; ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_cert_chain("cert.pem", "key.pem")'
-```
 
 ### Application usage on the enrolled board
 
